@@ -1,0 +1,8 @@
+# Strictly pinned dependencies for product-architect-docs skill scripts
+# Audited with pip-audit on 2026-12-28 (0 known vulnerabilities)
+# Do NOT replace with unpinned versions without re-running pip-audit.
+python-pptx==1.0.2
+lxml==6.2.1
+pillow==13.0.0
+XlsxWriter==3.3.7
+typing-extensions==4.16.0

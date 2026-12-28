@@ -1,0 +1,143 @@
+---
+name: product-architect-docs
+description: >-
+  End-to-end AI product engineering and handover documentation workflow. Use when
+  the user wants to build a new application or product from either an uploaded
+  BRD/requirements document or a free-form idea, with strict human-in-the-loop
+  approval gates (Zero-Assumption BRD Audit, Anti-AI-Slop UI design, MVP/Scalable/Enterprise
+  stack selection, Blueprint contract, Secure-by-Design & Performance-by-Design
+  coding with structured logging and correlation IDs, verification gate) followed
+  by automatic generation of a User Guide PowerPoint (.pptx) and a bilingual
+  (ID/EN), dark/light interactive Developer Documentation (.html) with accurate
+  file line numbers and a Bug/Risk Radar. Also use when syncing/updating
+  handover docs for an existing codebase.
+---
+
+# Product Architect & Handover Docs Workflow
+
+This skill enforces a strict, gated software delivery pipeline so the agent
+never invents undocumented requirements, never ships insecure or sluggish code,
+and always produces accurate, verified handover documentation for both
+non-technical users (`.pptx`) and developers (`.html`).
+
+## Two Entry Modes
+
+- **Mode A — New Product (Full Pipeline):** Execute Phases 1 through 7 in order.
+  **NEVER skip a `STOP GATE`.** Wait for explicit user confirmation before
+  advancing past any gate.
+- **Mode B — Sync / Update Docs (Existing Project):** When the user asks to
+  refresh documentation after code changes, jump directly to **Phase 6
+  (Verification Gate)** and **Phase 7 (Auto-Generate Docs)**.
+
+---
+
+## Mandatory Security Rules for Skill Scripts (NON-NEGOTIABLE)
+
+Whenever running or maintaining scripts in `./scripts/`:
+1. **Strict Pinned Dependencies Only:** Always run Python scripts using the exact
+   pinned versions in [requirements.txt](./scripts/requirements.txt). Never
+   auto-upgrade packages or install unpinned `@latest` dependencies without
+   explicitly auditing CVEs first.
+2. **100% Read-Only Scanner:** `scan_codebase.py` must ONLY read files and
+   inspect text/line numbers. It must NEVER execute project code, import project
+   modules, or use `eval()` / `exec()`.
+3. **Strict HTML Escaping (Anti-XSS):** `build_dev_docs.py` must escape every
+   code snippet, file path, and text string (`html.escape` + safe JSON embedding
+   + `textContent` DOM rendering) so repository contents can never trigger XSS
+   when `dev-docs.html` is opened in a browser.
+
+---
+
+## Workflow Phases & Hard Stop Gates
+
+### Phase 1 — Discovery & Requirements (Two Paths)
+Ask the user which intake path they want:
+- **Path A (Upload BRD / Spec Document):** Read [01-brd-audit.md](./references/01-brd-audit.md).
+  Audit the document under the **Zero-Assumption Rule**. List every
+  contradiction, ambiguity, missing edge case, integration gap, or permission
+  gap categorized into **Blocker (Must Answer)** vs **Minor (Recommended Default)**.
+- **Path B (Free-Form Product Idea):** Read [01-brd-audit.md](./references/01-brd-audit.md).
+  Research domain patterns and user needs, draft a structured BRD separating
+  **Core MVP Features** vs **Optional / Phase-2 Features**.
+
+> **STOP GATE 1:** Do NOT proceed to Phase 2 until the user answers all Blocker
+> questions (Path A) or selects the exact features to build (Path B). Lock the
+> approved decisions into `docs/brd-clarified.md`.
+
+### Phase 2 — Design & Anti-AI-Slop UI
+Read [02-design-antislop.md](./references/02-design-antislop.md).
+- Ask targeted design preference questions (audience vibe, brand color/tone,
+  light/dark default, layout density, visual references).
+- If the `impeccable` skill is installed, load and follow `impeccable` to
+  establish a distinctive visual system and eliminate generic AI slop.
+- Present a concise Design Brief (visual direction, typography, palette tokens,
+  key screen layouts, error/empty/loading states).
+
+> **STOP GATE 2:** Do NOT proceed to Phase 3 until the user approves the design
+> direction.
+
+### Phase 3 — Tech Stack & Scale Selection
+Read [03-tech-stacks.md](./references/03-tech-stacks.md).
+- Ask about target scale (**Fast MVP**, **Modern Scalable**, or **Enterprise Standard**),
+  preferred Frontend & Backend frameworks, Database, and Auth/RBAC needs.
+- Offer 3 curated stack packages with trade-offs if the user is unsure.
+
+> **STOP GATE 3:** Do NOT write application code until the user confirms the
+> Frontend, Backend, and Database stack.
+
+### Phase 4 — Blueprint & Contract Alignment
+Using [03-tech-stacks.md](./references/03-tech-stacks.md), present a compact
+blueprint before scaffolding:
+- Folder structure for Frontend and Backend
+- Database schema / ERD (including required indexes)
+- API contracts (endpoints, auth roles, request/response shapes, error format)
+
+> **STOP GATE 4:** Confirm the blueprint (quick user approval) before mass code
+> generation.
+
+### Phase 5 — Build Application (Secure, Fast, Observable)
+Before writing code, read and enforce ALL three engineering guards:
+1. [04-security-guard.md](./references/04-security-guard.md) — OWASP Top 10,
+   server-side authorization/anti-IDOR, strict schema validation, parameterized
+   queries, rate limiting, safe headers/CORS, zero hardcoded secrets.
+2. [05-performance-guard.md](./references/05-performance-guard.md) — Fast Load
+   (mandatory pagination, anti-N+1, projection, DB indexes, debounce/cache) and
+   Safe Post (anti-double-submit/idempotency, ACID transactions, async heavy
+   jobs, batch writes, timeouts).
+3. [06-logging-errors.md](./references/06-logging-errors.md) — Structured JSON
+   logging with log levels (`DEBUG`/`INFO`/`WARN`/`ERROR`), **Correlation /
+   Error Reference ID** linking user-friendly UI error notifications to full
+   developer server logs, and strict **PII/secret log redaction**.
+
+### Phase 6 — Verification Gate (Mandatory Before Docs)
+Do NOT generate final handover docs until the built codebase passes checks:
+1. Run build / typecheck / lint and core automated tests (including error
+   handling & auth checks). Fix failures first.
+2. Run the read-only codebase scanner:
+   ```bash
+   python "<skill_dir>/scripts/scan_codebase.py" --root "<project_root>" --out "<project_root>/docs/.scan-report.json"
+   ```
+3. Run dependency audit if applicable (`npm audit` / `pip-audit`).
+4. Review scanner findings (exact line numbers + static security/performance/bug
+   risks). Fix any critical vulnerabilities immediately; document residual
+   watch-items transparently in the Bug & Risk Radar.
+
+### Phase 7 — Auto-Generate Handover Documentation
+Read [07-docs-schema.md](./references/07-docs-schema.md).
+1. Synthesize `<project_root>/docs/.docs-manifest.json` by combining:
+   - Actual scanned files & **exact line numbers** from `.scan-report.json`
+     (NEVER invent or guess line numbers).
+   - Approved BRD & Clarification Decisions (`docs/brd-clarified.md`).
+   - Verification results (Security Audit, Performance Audit, Bug & Risk Radar,
+     Interactive Request Journeys, Logging/Error Reference).
+   - Full bilingual content (`id` = Bahasa Indonesia, `en` = English).
+2. Generate the **User Guide PowerPoint** (`<project_root>/docs/user-guide.pptx`):
+   ```bash
+   uv run --with-requirements "<skill_dir>/scripts/requirements.txt" python "<skill_dir>/scripts/build_user_ppt.py" --manifest "<project_root>/docs/.docs-manifest.json" --out "<project_root>/docs/user-guide.pptx"
+   ```
+3. Generate the **Interactive Developer Docs** (`<project_root>/docs/dev-docs.html`):
+   ```bash
+   python "<skill_dir>/scripts/build_dev_docs.py" --manifest "<project_root>/docs/.docs-manifest.json" --scan "<project_root>/docs/.scan-report.json" --out "<project_root>/docs/dev-docs.html"
+   ```
+4. Verify both output files exist, are non-empty, and report clickable links to
+   the user along with a concise summary of open risks/watch-items.

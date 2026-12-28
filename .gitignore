@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+*.egg-info/
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# Generated temporary artifacts & smoke tests
+smoke-test/
+docs/.scan-report.json
+docs/.docs-manifest.json
+*.pptx
+*.html
+
+# OS & Editors
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
