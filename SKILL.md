@@ -68,8 +68,13 @@ Ask the user which intake path they want:
 Read [02-design-antislop.md](./references/02-design-antislop.md).
 - Ask targeted design preference questions (audience vibe, brand color/tone,
   light/dark default, layout density, visual references).
-- If the `impeccable` skill is installed, load and follow `impeccable` to
-  establish a distinctive visual system and eliminate generic AI slop.
+- Check whether `impeccable` (`https://github.com/pbakaus/impeccable` — best for
+  apps/dashboards) and/or `hallmark` (`https://github.com/Nutlope/hallmark` —
+  best for landing/public web) are installed. If the recommended anti-slop skill
+  is missing, show its official GitHub source + install command and offer to
+  install it (with explicit user confirmation) or use the built-in rubric.
+- Follow the Smart Routing rules in `02-design-antislop.md` so combined skills
+  complement each other without style clashes.
 - Present a concise Design Brief (visual direction, typography, palette tokens,
   key screen layouts, error/empty/loading states).
 

@@ -20,7 +20,7 @@ Built for real-world consulting, software house, and enterprise workflows where 
                └── [STOP GATE 1: User selects exact features]
    │
    ▼
-[Phase 2] Anti-AI-Slop UI Design (integrates with `impeccable` + built-in rubric) ──► [STOP GATE 2]
+[Phase 2] Anti-AI-Slop UI Design (Smart Routing: `impeccable` + `hallmark` + auto-install prompt + built-in rubric) ──► [STOP GATE 2]
 [Phase 3] Tech Stack Selection (Fast MVP / Modern Scalable / Enterprise Standard) ──► [STOP GATE 3]
 [Phase 4] Architecture Blueprint (Folders, DB Schema + Indexes, API Contracts)    ──► [STOP GATE 4]
 [Phase 5] Secure & Fast Build
@@ -52,6 +52,19 @@ All automation scripts in `scripts/` follow three non-negotiable security rules:
 3. **Zero-XSS Offline Dev Docs (`scripts/build_dev_docs.py`):**
    - 100% self-contained offline HTML (no external CDN requests that could leak repo metadata).
    - Strict `html.escape`, safe JSON embedding (`</script>` breakout prevented), and DOM `textContent`-only rendering.
+
+---
+
+## Optional Companion Anti-AI-Slop Skills (Auto-Detected in Phase 2)
+
+During Phase 2, `product-architect-docs` automatically checks for these vetted open-source design skills and offers to install them from their official GitHub repositories (with your confirmation) if missing:
+
+| Skill | Best Used For | Official GitHub Source | Install Command |
+| :--- | :--- | :--- | :--- |
+| **`impeccable`** | Web Apps, Dashboards, Enterprise Portals, Forms (`Operate` mode) | https://github.com/pbakaus/impeccable | `npx impeccable install` (or `npx skills add pbakaus/impeccable -g`) |
+| **`hallmark`** | Public Websites, Landing Pages, Marketing, Showcases (`sloplint.mjs`) | https://github.com/Nutlope/hallmark | `npx skills add nutlope/hallmark -g` |
+
+When both are installed, `product-architect-docs` uses **Smart Routing** (`hallmark` for public marketing surfaces, `impeccable` for authenticated app/dashboard surfaces, and optional cross-auditing in Phase 6) with zero style clashes.
 
 ---
 
@@ -117,7 +130,7 @@ product-architect-docs/
 │   └── cross-agent-prompt.md        # Adapter for DeepSeek, Qwen, Kimi, GLM, Cline, Roo Code
 ├── references/
 │   ├── 01-brd-audit.md              # Zero-Assumption BRD Audit & Research-to-BRD
-│   ├── 02-design-antislop.md        # Anti-AI-Slop UI standards (`impeccable` + fallback)
+│   ├── 02-design-antislop.md        # Anti-AI-Slop Smart Routing (`impeccable` + `hallmark` + GitHub sources)
 │   ├── 03-tech-stacks.md            # Fast MVP / Modern Scalable / Enterprise stacks & Blueprint
 │   ├── 04-security-guard.md         # OWASP Top 10, Anti-IDOR, Rate-Limit, Secrets, Audit
 │   ├── 05-performance-guard.md      # Fast Load (GET) & Safe Post (POST) patterns
