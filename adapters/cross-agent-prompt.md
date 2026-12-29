@@ -45,8 +45,10 @@ You MUST follow the `product-architect-docs` engineering pipeline located in
    - Always run `scripts/build_user_ppt.py` and `scripts/build_brd_pdf.py`
      with the strictly pinned `scripts/requirements.txt` via
      `uv run --with-requirements`.
-   - Always run `scripts/build_dev_docs.py` (offline, XSS-safe, collapsible
-     Folder Tree, bilingual ID/EN, dark/light mode).
+   - Always run `scripts/build_dev_docs.py` with `--root <project_root>`
+     (offline, XSS-safe, anti-slop UI, Focus Folder Tree of AI + referenced
+     files, real code snippets BEFORE explanations in `flow` or `line-by-line`
+     mode, demo login accounts, bilingual ID/EN, dark/light mode).
 ```
 
 ## Recommended Model Pairing (Chinese AI Ecosystem)

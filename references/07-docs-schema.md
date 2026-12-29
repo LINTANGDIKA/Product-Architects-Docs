@@ -7,14 +7,24 @@ Before invoking `build_user_ppt.py` and `build_dev_docs.py`, generate
 1. **No Hallucinated Line Numbers:** Every `file` and `lines` entry in
    `devDocs` MUST come directly from `<project_root>/docs/.scan-report.json`
    produced by `scan_codebase.py` (or verified file reads).
-2. **Explain Maps & Rationale, Not Raw Code Dumps:** Summarize each file's role,
-   key symbols/endpoints, dependencies, and caveats. Include only short,
-   illustrative snippets where genuinely helpful.
-3. **Full Bilingual Parity:** Provide both Bahasa Indonesia (`id`) and English
+2. **Never Copy-Paste Raw Code Into JSON (Save Tokens):** `build_dev_docs.py`
+   reads the exact `lines` range straight from disk (read-only & XSS-escaped)
+   and displays the real code block **FIRST**, followed by your explanation
+   underneath. Only specify accurate `lines` ranges!
+3. **Two Explanation Modes (`devDocs.explanationMode`):**
+   - `"flow"` (default, token-efficient): bundle the logic block via
+     `keyHighlights[].lines` + concise `note` + optional `flowSteps`.
+   - `"line-by-line"` (opt-in, higher token cost): populate `lineNotes` for
+     selected core files explaining lines individually.
+4. **Focus Folder Tree (`devDocs.authoredFiles`) + Zero Dead Links:** List
+   files created/edited by the AI in `devDocs.authoredFiles`. `build_dev_docs.py`
+   automatically unions `authoredFiles` with EVERY file referenced in
+   `fileNotes`, `requestJourneys`, `apiEndpoints`, `bugRiskRadar`, `audits`,
+   and `architectureLayers` so no clickable source pill ever dead-ends.
+5. **Full Bilingual Parity:** Provide both Bahasa Indonesia (`id`) and English
    (`en`) for all narrative fields in `devDocs`.
-4. **Honest Bug & Risk Radar:** Merge automated static findings from
-   `.scan-report.json` with architectural/business risks you identified (e.g.,
-   race conditions, scale ceilings, third-party timeouts, edge cases).
+6. **Honest Bug & Risk Radar:** Merge automated static findings from
+   `.scan-report.json` with architectural/business risks you identified.
 
 ## Manifest JSON Schema
 
@@ -67,9 +77,30 @@ Before invoking `build_user_ppt.py` and `build_dev_docs.py`, generate
     ]
   },
   "devDocs": {
+    "explanationMode": "flow",
+    "authoredFiles": [
+      "backend/src/server.ts",
+      "backend/src/routes/orders.ts",
+      "frontend/src/pages/Login.tsx"
+    ],
     "summary": {
       "id": "Gambaran arsitektur sistem untuk developer...",
       "en": "System architecture overview for developers..."
+    },
+    "demoAccounts": {
+      "defaultPassword": "demo-password-2026",
+      "note": {
+        "id": "Akun contoh dari seeder lokal. Hanya untuk development/portofolio; seeder ditolak di produksi.",
+        "en": "Local seeder accounts for development/portfolio only; seeder refuses to run in production."
+      },
+      "accounts": [
+        {
+          "role": "Staff",
+          "email": "staff@example.test",
+          "password": "demo-password-2026",
+          "purpose": { "id": "Uji pengajuan & revisi", "en": "Test submission & revision flows" }
+        }
+      ]
     },
     "quickStart": {
       "prerequisites": ["Node.js 20+", "PostgreSQL 16+"],
@@ -109,7 +140,19 @@ Before invoking `build_user_ppt.py` and `build_dev_docs.py`, generate
         "layer": "Backend",
         "role": { "id": "Titik masuk server HTTP, middleware security, rate-limit, dan error handler", "en": "HTTP server entrypoint, security middleware, rate limiting, and global error handler" },
         "keyHighlights": [
-          { "symbol": "errorHandler", "lines": "45-78", "note": { "id": "Menangkap semua error, menulis log JSON lengkap + Correlation ID, dan mengirim pesan aman ke client.", "en": "Catches all errors, logs structured JSON + Correlation ID, and returns user-safe response." } }
+          {
+            "symbol": "errorHandler",
+            "lines": "45-78",
+            "note": { "id": "Menangkap semua error, menulis log JSON lengkap + Correlation ID, dan mengirim pesan aman ke client.", "en": "Catches all errors, logs structured JSON + Correlation ID, and returns user-safe response." },
+            "flowSteps": [
+              { "id": "Buat kode referensi unik ERR-XXXX", "en": "Generate unique referenceId ERR-XXXX" },
+              { "id": "Catat log JSON dengan redaction field sensitif", "en": "Write redacted structured JSON error log" },
+              { "id": "Kirim pesan ramah user + referenceId ke frontend", "en": "Return user-safe message + referenceId" }
+            ]
+          }
+        ],
+        "lineNotes": [
+          { "line": 45, "endLine": 47, "note": { "id": "(Opsional — hanya diisi jika user memilih mode line-by-line)", "en": "(Optional — populate only when user chooses line-by-line mode)" } }
         ]
       }
     },

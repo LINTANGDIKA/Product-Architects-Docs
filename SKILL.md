@@ -134,38 +134,60 @@ Do NOT generate final handover docs until the built codebase passes checks:
 
 ### Phase 7 — Auto-Generate Handover Documentation
 Read [07-docs-schema.md](./references/07-docs-schema.md).
-1. Synthesize `<project_root>/docs/.docs-manifest.json` by combining:
+1. **Ask Dev Docs Code-Explanation Mode (Quick Choice — Token Control):**
+   Before writing `docs/.docs-manifest.json`, ask the user which explanation
+   depth they want for `dev-docs.html` (default to **Option A** if the user
+   asks to proceed without specifying):
+   - **Option A — Flow Logic Bundle (`explanationMode: "flow"`, Recommended / Hemat Token):**
+     Displays the real source code block FIRST (automatically sliced from disk
+     by `build_dev_docs.py` using `lines` — DO NOT waste tokens copy-pasting
+     source code into JSON), followed immediately by a concise explanation of
+     the logic flow (`note` + optional `flowSteps`).
+   - **Option B — Line-by-Line (`explanationMode: "line-by-line"`, Detail / Token Lebih Banyak):**
+     For key files, adds `lineNotes` explaining individual lines alongside the
+     real source code. Warn the user upfront that this consumes significantly
+     more AI tokens.
+2. Synthesize `<project_root>/docs/.docs-manifest.json` by combining:
    - Actual scanned files & **exact line numbers** from `.scan-report.json`
      (NEVER invent or guess line numbers).
+   - `devDocs.authoredFiles`: exact list of files created or edited by the AI
+     so the Folder Tree defaults cleanly to AI-touched project files PLUS all
+     files cross-referenced by Journeys, Risks, APIs, Audits, or Architecture
+     (guaranteeing zero dead links while hiding untouched framework boilerplate
+     behind the "Semua File" toggle).
+   - `devDocs.demoAccounts`: whenever seeder/example login accounts exist,
+     include them with roles, email/username, dev password, test scenario, and
+     a clear non-production notice.
    - Approved BRD & Clarification Decisions (`docs/brd-clarified.md`).
    - Verification results (Security Audit, Performance Audit, Bug & Risk Radar,
      Interactive Request Journeys, Logging/Error Reference).
    - Full bilingual content (`id` = Bahasa Indonesia, `en` = English).
-2. Generate the **User Guide PowerPoint** (`<project_root>/docs/user-guide.pptx`):
+3. Generate the **User Guide PowerPoint** (`<project_root>/docs/user-guide.pptx`):
    ```bash
    uv run --with-requirements "<skill_dir>/scripts/requirements.txt" python "<skill_dir>/scripts/build_user_ppt.py" --manifest "<project_root>/docs/.docs-manifest.json" --out "<project_root>/docs/user-guide.pptx"
    ```
-3. Generate the **Interactive Developer Docs** (`<project_root>/docs/dev-docs.html`,
-   with collapsible Folder Tree, bilingual ID/EN, dark/light mode, verified line
-   numbers, and Bug & Risk Radar):
+4. Generate the **Interactive Developer Docs** (`<project_root>/docs/dev-docs.html`,
+   anti-AI-slop editorial UI, Focus Folder Tree, real code snippets BEFORE
+   explanations, demo login accounts, bilingual ID/EN, dark/light mode, and
+   Bug & Risk Radar):
    ```bash
-   python "<skill_dir>/scripts/build_dev_docs.py" --manifest "<project_root>/docs/.docs-manifest.json" --scan "<project_root>/docs/.scan-report.json" --out "<project_root>/docs/dev-docs.html"
+   python "<skill_dir>/scripts/build_dev_docs.py" --root "<project_root>" --manifest "<project_root>/docs/.docs-manifest.json" --scan "<project_root>/docs/.scan-report.json" --out "<project_root>/docs/dev-docs.html"
    ```
-4. Generate the **Final BRD PDF** (`<project_root>/docs/brd-final.pdf`) whenever
+5. Generate the **Final BRD PDF** (`<project_root>/docs/brd-final.pdf`) whenever
    `docs/brd-clarified.md` exists (MANDATORY for Path B / from-scratch builds
    where no initial BRD file existed; recommended for Path A as the locked
    sign-off record). If the application has a web UI:
    - Capture key desktop & mobile screenshots into `<project_root>/docs/screenshots/` (`.png`).
    - Populate `brdVisualGuide` inside `<project_root>/docs/.docs-manifest.json`
      (per [07-docs-schema.md](./references/07-docs-schema.md)) with:
-     (a) `roleAccessMatrix`: for EVERY role, what menus/data appear upon login
-         AND what is hidden/blocked on the server;
-     (b) `endToEndWalkthrough`: ordered start-to-finish flow steps pairing each
-         screenshot with process explanation, visible UI for the actor, and
-         hidden/restricted items.
+     (a) `roleAccessMatrix`: for EVERY role, unified visible features
+         (`visibleMenus` + `visibleData`) AND hidden/server-blocked items;
+     (b) `endToEndWalkthrough`: ordered start-to-finish flow steps (preferring
+         concise bullet lists) pairing each screenshot with visible & restricted
+         elements.
    - Run `build_brd_pdf.py` passing `--manifest`:
    ```bash
    uv run --with-requirements "<skill_dir>/scripts/requirements.txt" python "<skill_dir>/scripts/build_brd_pdf.py" --brd "<project_root>/docs/brd-clarified.md" --manifest "<project_root>/docs/.docs-manifest.json" --out "<project_root>/docs/brd-final.pdf"
    ```
-5. Verify all generated output files exist, are non-empty, and report clickable
+6. Verify all generated output files exist, are non-empty, and report clickable
    links to the user along with a concise summary of open risks/watch-items.

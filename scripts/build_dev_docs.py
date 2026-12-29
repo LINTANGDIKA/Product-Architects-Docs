@@ -1,20 +1,28 @@
 #!/usr/bin/env python3
 """
-Interactive, Bilingual (ID/EN), Dark/Light Developer Documentation HTML Generator (v1.2).
+Interactive, Bilingual (ID/EN), Dark/Light Developer Documentation HTML Generator (v2.0).
 
-Upgrades in v1.2:
-- Hierarchical collapsible Folder Tree in Codebase Explorer (like an IDE tree)
-  with Expand All / Collapse All, per-folder file & risk counts, and automatic
-  ancestor expansion when searching or jumping from Journeys/Risks/APIs.
-- Overflow-safe CSS for deep nested file paths on desktop & mobile.
+Upgrades in v2.0:
+- Anti-AI-Slop Editorial Technical UI (aligned with `impeccable` Craft Floor):
+  warm alabaster light / architectural graphite dark palette, calm petrol accent,
+  zero eyebrows/kickers, zero card-in-card nesting, zero one-sided accent bars,
+  authored inline SVG icons, hairline dividers, and tabular numerals.
+- Real Source Code Snippets BEFORE Explanations (read-only from project files,
+  zero AI token waste for copying code!), supporting two modes:
+    1) `flow` (default, token-efficient): bundles the logic block + explanation underneath.
+    2) `line-by-line` (opt-in): renders annotated line-by-line source table.
+- Focus Folder Tree ("Fokus Proyek: AI + Rujukan" default vs "Semua File"):
+  hides untouched framework boilerplate by default while ALWAYS including
+  every file created/edited by AI AND every file referenced from Journeys,
+  Risks, APIs, Audits, or Architecture so cross-links never break.
+- Demo Login Accounts table on Overview & Setup with 1-click Copy email/password.
 
 Security guarantees:
 - Python standard library only (zero external runtime dependencies).
-- Self-contained offline HTML (no external CDN scripts that could leak repo metadata).
-- Strictly XSS-safe:
-  1. Static HTML text is escaped with html.escape().
-  2. Embedded JSON escapes <, >, &, U+2028, and U+2029 so </script> breakout is impossible.
-  3. Client-side JS renders ALL data exclusively via textContent (never raw innerHTML).
+- Self-contained offline HTML (no external CDN scripts/fonts).
+- Strictly read-only file slicing with project-root path containment and
+  automatic blocking of sensitive files (.env, *.pem, *.key).
+- Strictly XSS-safe: html.escape() + safe JSON script escaping + textContent-only DOM.
 """
 
 from __future__ import annotations
@@ -22,8 +30,37 @@ from __future__ import annotations
 import argparse
 import html
 import json
+import re
 from pathlib import Path
 from typing import Any
+
+SENSITIVE_FILE_RE = re.compile(r"(?:^\.env(?:\..+)?$|\.(?:pem|key|pfx|p12|crt|jks|keystore)$)", re.IGNORECASE)
+ALLOWED_ENV_TEMPLATES = {".env.example", ".env.sample", ".env.template"}
+LINE_RANGE_RE = re.compile(r"L?(\d+)(?:\s*[-–]\s*L?(\d+))?")
+EVIDENCE_FILE_RE = re.compile(r"([A-Za-z0-9_.\-/]+\.[A-Za-z0-9]{1,8})(?::L?\d+)?")
+
+# Untouched framework boilerplate patterns (used ONLY as fallback when authoredFiles is omitted)
+BOILERPLATE_HINTS = (
+    "backend/config/",
+    "backend/lang/",
+    "backend/public/",
+    "backend/bootstrap/",
+    "backend/routes/console.php",
+    "backend/routes/web.php",
+    "backend/database/factories/",
+    "backend/phpunit.xml",
+    "config/app.php",
+    "config/auth.php",
+    "config/cache.php",
+    "config/filesystems.php",
+    "config/logging.php",
+    "config/mail.php",
+    "config/queue.php",
+    "config/services.php",
+    "config/session.php",
+)
+
+MAX_SNIPPET_LINES = 85
 
 
 def safe_json_for_script(obj: Any) -> str:
@@ -36,6 +73,68 @@ def safe_json_for_script(obj: Any) -> str:
         .replace("\u2028", "\\u2028")
         .replace("\u2029", "\\u2029")
     )
+
+
+def parse_line_range(spec: Any) -> tuple[int, int] | None:
+    if spec is None:
+        return None
+    m = LINE_RANGE_RE.search(str(spec))
+    if not m:
+        return None
+    start = int(m.group(1))
+    end = int(m.group(2)) if m.group(2) else start
+    if start < 1:
+        start = 1
+    if end < start:
+        end = start
+    return start, end
+
+
+def read_safe_snippet(project_root: Path | None, rel_path: str, lines_spec: Any) -> dict[str, Any] | None:
+    """Read exact source lines strictly read-only, inside project_root, skipping secret files."""
+    if not project_root or not rel_path:
+        return None
+    rng = parse_line_range(lines_spec)
+    if not rng:
+        return None
+    start, end = rng
+
+    fname = Path(rel_path).name
+    if fname.lower() not in ALLOWED_ENV_TEMPLATES and SENSITIVE_FILE_RE.search(fname):
+        return None
+
+    candidate = (project_root / rel_path).resolve()
+    try:
+        candidate.relative_to(project_root.resolve())
+    except ValueError:
+        return None
+    if not candidate.is_file():
+        return None
+
+    try:
+        raw = candidate.read_bytes()
+    except OSError:
+        return None
+    if b"\x00" in raw[:4096]:
+        return None
+
+    all_lines = raw.decode("utf-8", errors="replace").splitlines()
+    if not all_lines or start > len(all_lines):
+        return None
+
+    clamped_end = min(end, len(all_lines))
+    truncated = False
+    if clamped_end - start + 1 > MAX_SNIPPET_LINES:
+        clamped_end = start + MAX_SNIPPET_LINES - 1
+        truncated = True
+
+    sliced = [{"n": idx, "code": all_lines[idx - 1]} for idx in range(start, clamped_end + 1)]
+    return {
+        "start": start,
+        "end": clamped_end,
+        "truncated": truncated,
+        "lines": sliced,
+    }
 
 
 def merge_risks(manifest_risks: list[dict[str, Any]], scan_risks: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -57,6 +156,106 @@ def merge_risks(manifest_risks: list[dict[str, Any]], scan_risks: list[dict[str,
     return merged
 
 
+def collect_referenced_files(dev_docs: dict[str, Any], merged_risks: list[dict[str, Any]], known_paths: set[str]) -> set[str]:
+    """Collect every file referenced from any menu outside Explorer so no link ever breaks."""
+    refs: set[str] = set()
+
+    def add_if_known(p: str | None) -> None:
+        if not p:
+            return
+        norm = str(p).replace("\\", "/").strip()
+        if norm in known_paths:
+            refs.add(norm)
+
+    for fpath in (dev_docs.get("fileNotes") or {}).keys():
+        add_if_known(fpath)
+    for ly in dev_docs.get("architectureLayers") or []:
+        add_if_known(ly.get("entryPath"))
+    for j in dev_docs.get("requestJourneys") or []:
+        for st in j.get("steps") or []:
+            add_if_known(st.get("file"))
+    for ep in dev_docs.get("apiEndpoints") or []:
+        add_if_known(ep.get("file"))
+    for r in merged_risks:
+        add_if_known(r.get("file"))
+    for audit_key in ("securityAudit", "performanceAudit"):
+        for item in dev_docs.get(audit_key) or []:
+            ev = str(item.get("evidence") or "")
+            for m in EVIDENCE_FILE_RE.finditer(ev):
+                add_if_known(m.group(1))
+
+    return refs
+
+
+def compute_focus_metadata(
+    files: list[dict[str, Any]],
+    dev_docs: dict[str, Any],
+    merged_risks: list[dict[str, Any]],
+) -> tuple[set[str], set[str]]:
+    known_paths = {f["path"] for f in files}
+    referenced = collect_referenced_files(dev_docs, merged_risks, known_paths)
+
+    explicit_authored = {
+        str(p).replace("\\", "/").strip()
+        for p in (dev_docs.get("authoredFiles") or [])
+        if str(p).replace("\\", "/").strip() in known_paths
+    }
+
+    if explicit_authored:
+        authored = explicit_authored
+    else:
+        # Sensible fallback when authoredFiles wasn't explicitly listed:
+        # include custom app source files while filtering untouched framework boilerplate
+        authored = set()
+        for f in files:
+            p = f["path"]
+            low = p.lower()
+            if any(low == bp or low.startswith(bp) for bp in BOILERPLATE_HINTS):
+                continue
+            authored.add(p)
+
+    return authored, referenced
+
+
+def enrich_dev_docs_with_snippets(dev_docs: dict[str, Any], project_root: Path | None) -> dict[str, Any]:
+    """Attach read-only real code snippets to fileNotes highlights, lineNotes, and journey steps."""
+    enriched = json.loads(json.dumps(dev_docs))
+
+    # 1. File Notes: keyHighlights + optional lineNotes
+    file_notes = enriched.get("fileNotes") or {}
+    for fpath, note in file_notes.items():
+        if not isinstance(note, dict):
+            continue
+        for hl in note.get("keyHighlights") or []:
+            if isinstance(hl, dict) and not hl.get("snippet") and hl.get("lines"):
+                snip = read_safe_snippet(project_root, fpath, hl.get("lines"))
+                if snip:
+                    hl["snippet"] = snip
+        for ln in note.get("lineNotes") or []:
+            if isinstance(ln, dict) and not ln.get("snippet"):
+                start = ln.get("line") or ln.get("lines")
+                end = ln.get("endLine")
+                spec = f"{start}-{end}" if (start and end) else start
+                snip = read_safe_snippet(project_root, fpath, spec)
+                if snip:
+                    ln["snippet"] = snip
+
+    # 2. Request Journeys: attach compact code preview to each step when lines are given
+    for j in enriched.get("requestJourneys") or []:
+        for st in j.get("steps") or []:
+            if isinstance(st, dict) and not st.get("snippet") and st.get("file") and st.get("lines"):
+                snip = read_safe_snippet(project_root, st["file"], st["lines"])
+                if snip:
+                    # Keep journey step previews compact (max 30 lines)
+                    if len(snip["lines"]) > 30:
+                        snip["lines"] = snip["lines"][:30]
+                        snip["end"] = snip["lines"][-1]["n"]
+                        snip["truncated"] = True
+                    st["snippet"] = snip
+
+    return enriched
+
+
 HTML_TEMPLATE = """<!DOCTYPE html>
 <html lang="id" data-theme="dark">
 <head>
@@ -65,222 +264,484 @@ HTML_TEMPLATE = """<!DOCTYPE html>
 <title>__PAGE_TITLE__</title>
 <style>
   :root {
-    --bg: #f8fafc;
+    --bg: #faf9f7;
     --surface: #ffffff;
-    --surface-2: #f1f5f9;
-    --border: #e2e8f0;
-    --text: #0f172a;
-    --muted: #475569;
-    --accent: #0d9488;
-    --accent-soft: rgba(13, 148, 136, 0.12);
-    --high: #dc2626;
-    --high-soft: rgba(220, 38, 38, 0.12);
-    --med: #d97706;
-    --med-soft: rgba(217, 119, 6, 0.14);
-    --low: #2563eb;
-    --low-soft: rgba(37, 99, 235, 0.12);
-    --pass: #16a34a;
-    --pass-soft: rgba(22, 163, 74, 0.12);
-    --code-bg: #0f172a;
-    --code-text: #e2e8f0;
-    --shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
+    --surface-subtle: #f3f1ec;
+    --surface-hover: #eae6de;
+    --border: #e2ddd4;
+    --border-strong: #cfc8bc;
+    --text: #171614;
+    --text-2: #57534e;
+    --text-3: #78716c;
+    --accent: #0e5a64;
+    --accent-soft: #e6f2f4;
+    --accent-border: #b8dce1;
+    --high: #b91c1c;
+    --high-soft: #fef2f2;
+    --med: #a16207;
+    --med-soft: #fefce8;
+    --low: #1d4ed8;
+    --low-soft: #eff6ff;
+    --pass: #15803d;
+    --pass-soft: #f0fdf4;
+    --code-bg: #16181d;
+    --code-bar: #1e2128;
+    --code-border: #2a2e37;
+    --code-text: #e6e8ec;
+    --code-gutter: #767f90;
+    --selection-bg: rgba(14, 90, 100, 0.18);
+    --focus-ring: #0e5a64;
+    --shadow-sm: 0 1px 2px rgba(23, 22, 20, 0.05);
   }
   [data-theme="dark"] {
-    --bg: #0b1120;
-    --surface: #111827;
-    --surface-2: #1e293b;
-    --border: #273449;
-    --text: #f1f5f9;
-    --muted: #94a3b8;
-    --accent: #2dd4bf;
-    --accent-soft: rgba(45, 212, 191, 0.14);
+    --bg: #111214;
+    --surface: #17191d;
+    --surface-subtle: #1e2127;
+    --surface-hover: #262a32;
+    --border: #2a2e37;
+    --border-strong: #3a404d;
+    --text: #f1f2f4;
+    --text-2: #a0a7b4;
+    --text-3: #757d8c;
+    --accent: #5cc4cf;
+    --accent-soft: rgba(92, 196, 207, 0.12);
+    --accent-border: rgba(92, 196, 207, 0.30);
     --high: #f87171;
-    --high-soft: rgba(248, 113, 113, 0.14);
-    --med: #fbbf24;
-    --med-soft: rgba(251, 191, 36, 0.14);
-    --low: #60a5fa;
-    --low-soft: rgba(96, 165, 250, 0.14);
+    --high-soft: rgba(248, 113, 113, 0.12);
+    --med: #facc15;
+    --med-soft: rgba(250, 204, 21, 0.12);
+    --low: #93c5fd;
+    --low-soft: rgba(147, 197, 253, 0.12);
     --pass: #4ade80;
-    --pass-soft: rgba(74, 222, 128, 0.14);
-    --code-bg: #060b16;
-    --code-text: #e2e8f0;
-    --shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
+    --pass-soft: rgba(74, 222, 128, 0.12);
+    --code-bg: #0c0d10;
+    --code-bar: #13151a;
+    --code-border: #252932;
+    --code-text: #e6e8ec;
+    --code-gutter: #616978;
+    --selection-bg: rgba(92, 196, 207, 0.24);
+    --focus-ring: #5cc4cf;
+    --shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.28);
   }
+
   * { box-sizing: border-box; }
+  ::selection { background: var(--selection-bg); }
+  :focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+  *::-webkit-scrollbar { width: 8px; height: 8px; }
+  *::-webkit-scrollbar-track { background: transparent; }
+  *::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 99px; }
+
   body {
     margin: 0;
-    font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+    font-family: "Inter", "Segoe UI", -apple-system, BlinkMacSystemFont, sans-serif;
     background: var(--bg);
     color: var(--text);
-    line-height: 1.55;
+    line-height: 1.58;
+    font-size: 14px;
+    -webkit-font-smoothing: antialiased;
+    caret-color: var(--accent);
   }
+
   .layout {
     display: grid;
-    grid-template-columns: 260px 1fr;
+    grid-template-columns: 248px minmax(0, 1fr);
     min-height: 100vh;
   }
+
+  /* Sidebar — quiet architectural rail */
   .sidebar {
     background: var(--surface);
     border-right: 1px solid var(--border);
-    padding: 20px 16px;
+    padding: 20px 14px;
     position: sticky;
     top: 0;
     height: 100vh;
     overflow-y: auto;
     display: flex;
     flex-direction: column;
-    gap: 16px;
+    gap: 18px;
   }
   .brand {
-    padding-bottom: 14px;
+    padding: 2px 6px 14px;
     border-bottom: 1px solid var(--border);
   }
-  .brand-kicker {
-    font-size: 11px;
-    font-weight: 700;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    color: var(--accent);
-  }
   .brand-title {
-    font-size: 18px;
+    font-size: 17px;
     font-weight: 700;
-    margin: 4px 0 2px;
+    letter-spacing: -0.02em;
+    margin: 0;
   }
   .brand-meta {
     font-size: 12px;
-    color: var(--muted);
+    color: var(--text-2);
+    margin-top: 3px;
+    font-variant-numeric: tabular-nums;
   }
   .controls {
-    display: flex;
-    gap: 8px;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
   }
   .btn-toggle {
-    flex: 1;
     border: 1px solid var(--border);
-    background: var(--surface-2);
+    background: var(--surface-subtle);
     color: var(--text);
-    padding: 7px 10px;
-    border-radius: 8px;
+    padding: 6px 8px;
+    border-radius: 7px;
     font-size: 12px;
     font-weight: 600;
     cursor: pointer;
-    transition: border-color 0.15s, background 0.15s;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    transition: background 0.14s ease, border-color 0.14s ease;
   }
   .btn-toggle:hover {
-    border-color: var(--accent);
+    background: var(--surface-hover);
+    border-color: var(--border-strong);
   }
   .nav {
     display: flex;
     flex-direction: column;
-    gap: 4px;
+    gap: 2px;
   }
   .nav-btn {
+    width: 100%;
     text-align: left;
     border: 1px solid transparent;
     background: transparent;
-    color: var(--muted);
-    padding: 9px 12px;
-    border-radius: 8px;
+    color: var(--text-2);
+    padding: 8px 10px;
+    border-radius: 7px;
     font-size: 13.5px;
-    font-weight: 600;
+    font-weight: 500;
     cursor: pointer;
     display: flex;
     justify-content: space-between;
     align-items: center;
+    gap: 8px;
+    transition: background 0.12s ease, color 0.12s ease;
+  }
+  .nav-btn-left {
+    display: inline-flex;
+    align-items: center;
+    gap: 9px;
+    min-width: 0;
   }
   .nav-btn:hover {
-    background: var(--surface-2);
+    background: var(--surface-subtle);
     color: var(--text);
   }
   .nav-btn.active {
     background: var(--accent-soft);
     color: var(--accent);
-    border-color: rgba(45, 212, 191, 0.25);
+    border-color: var(--accent-border);
+    font-weight: 600;
   }
+
+  /* Main content — generous editorial measure */
+  .main {
+    padding: 28px 40px 72px;
+    max-width: 1240px;
+    width: 100%;
+    min-width: 0;
+  }
+  .topbar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 16px;
+    justify-content: space-between;
+    align-items: flex-end;
+    padding-bottom: 18px;
+    margin-bottom: 24px;
+    border-bottom: 1px solid var(--border);
+  }
+  .page-title {
+    font-size: 23px;
+    font-weight: 700;
+    letter-spacing: -0.025em;
+    margin: 0;
+    line-height: 1.25;
+  }
+  .page-sub {
+    color: var(--text-2);
+    margin: 5px 0 0;
+    font-size: 13.5px;
+    max-width: 68ch;
+  }
+  .search-wrap {
+    position: relative;
+    width: 310px;
+    max-width: 100%;
+  }
+  .search-icon {
+    position: absolute;
+    left: 11px;
+    top: 50%;
+    transform: translateY(-50%);
+    color: var(--text-3);
+    pointer-events: none;
+  }
+  .search-input {
+    width: 100%;
+    padding: 8px 12px 8px 34px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text);
+    font-size: 13px;
+  }
+  .search-input::placeholder { color: var(--text-3); }
+
+  /* Compact architectural metrics strip (replaces generic big-card grid) */
+  .metrics-strip {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    overflow: hidden;
+    margin-bottom: 24px;
+  }
+  .metric-cell {
+    padding: 13px 16px;
+    border-right: 1px solid var(--border);
+  }
+  .metric-cell:last-child { border-right: none; }
+  .metric-k {
+    font-size: 11.5px;
+    color: var(--text-2);
+    font-weight: 500;
+  }
+  .metric-v {
+    font-size: 20px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    margin-top: 2px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Flat architectural panels — zero nested cards */
+  .panel {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 20px 22px;
+    box-shadow: var(--shadow-sm);
+  }
+  .section-block {
+    padding-top: 22px;
+    margin-top: 22px;
+    border-top: 1px solid var(--border);
+  }
+  .section-block:first-child {
+    padding-top: 0;
+    margin-top: 0;
+    border-top: none;
+  }
+  .sec-h {
+    font-size: 16px;
+    font-weight: 700;
+    letter-spacing: -0.015em;
+    margin: 0 0 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .prose {
+    max-width: 72ch;
+    color: var(--text-2);
+    margin: 0;
+  }
+  .stack-lg { display: flex; flex-direction: column; gap: 20px; }
+  .stack-md { display: flex; flex-direction: column; gap: 14px; }
+  .grid-2 {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+    gap: 18px;
+  }
+
+  /* Badges & Pills */
   .badge {
     display: inline-flex;
     align-items: center;
+    gap: 4px;
     padding: 2px 8px;
-    border-radius: 999px;
+    border-radius: 6px;
     font-size: 11px;
-    font-weight: 700;
-    letter-spacing: 0.02em;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
   }
   .badge-high { background: var(--high-soft); color: var(--high); }
   .badge-medium { background: var(--med-soft); color: var(--med); }
   .badge-low { background: var(--low-soft); color: var(--low); }
   .badge-pass { background: var(--pass-soft); color: var(--pass); }
-  .badge-accent { background: var(--accent-soft); color: var(--accent); }
-  .badge-neutral { background: var(--surface-2); color: var(--muted); border: 1px solid var(--border); }
+  .badge-accent { background: var(--accent-soft); color: var(--accent); border: 1px solid var(--accent-border); }
+  .badge-neutral { background: var(--surface-subtle); color: var(--text-2); border: 1px solid var(--border); }
 
-  .main {
-    padding: 28px 36px 60px;
-    max-width: 1240px;
-    width: 100%;
-  }
-  .topbar {
+  .pill-row {
     display: flex;
     flex-wrap: wrap;
-    gap: 12px;
-    justify-content: space-between;
+    gap: 7px;
     align-items: center;
-    margin-bottom: 24px;
   }
-  .search-input {
-    width: 320px;
-    max-width: 100%;
-    padding: 9px 14px;
-    border-radius: 10px;
+  .filter-chip {
     border: 1px solid var(--border);
     background: var(--surface);
-    color: var(--text);
-    font-size: 13.5px;
+    color: var(--text-2);
+    padding: 5px 11px;
+    border-radius: 7px;
+    font-size: 12.5px;
+    font-weight: 500;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    transition: background 0.12s ease, border-color 0.12s ease;
   }
-  .search-input:focus {
-    outline: 2px solid var(--accent);
-    outline-offset: 1px;
-  }
-  .stats-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
-    gap: 14px;
-    margin-bottom: 24px;
-  }
-  .stat-card, .card {
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: 12px;
-    padding: 18px;
-    box-shadow: var(--shadow);
-  }
-  .stat-label {
-    font-size: 12px;
-    color: var(--muted);
+  .filter-chip:hover { background: var(--surface-subtle); color: var(--text); }
+  .filter-chip.active {
+    background: var(--accent-soft);
+    color: var(--accent);
+    border-color: var(--accent-border);
     font-weight: 600;
   }
-  .stat-val {
-    font-size: 26px;
-    font-weight: 800;
-    margin-top: 4px;
+  .segmented {
+    display: inline-flex;
+    background: var(--surface-subtle);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 2px;
+    gap: 2px;
+  }
+  .seg-btn {
+    border: none;
+    background: transparent;
+    color: var(--text-2);
+    padding: 5px 10px;
+    border-radius: 6px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .seg-btn.active {
+    background: var(--surface);
+    color: var(--text);
+    box-shadow: var(--shadow-sm);
+  }
+
+  /* Source Code Blocks (Code FIRST, then Explanation) */
+  .code-frame {
+    border: 1px solid var(--code-border);
+    border-radius: 8px;
+    overflow: hidden;
+    background: var(--code-bg);
+    margin: 10px 0;
+  }
+  .code-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    padding: 7px 12px;
+    background: var(--code-bar);
+    border-bottom: 1px solid var(--code-border);
+    color: var(--code-text);
+    font-size: 12px;
+  }
+  .code-scroll {
+    overflow-x: auto;
+    max-height: 400px;
+    overflow-y: auto;
+    padding: 10px 0;
+    font-family: "JetBrains Mono", "Cascadia Code", Consolas, monospace;
+    font-size: 12.2px;
+    line-height: 1.55;
+    color: var(--code-text);
+  }
+  .code-row {
+    display: grid;
+    grid-template-columns: 48px minmax(0, 1fr);
+    padding: 0 14px 0 0;
+  }
+  .code-row:hover { background: rgba(255, 255, 255, 0.04); }
+  .code-ln {
+    text-align: right;
+    padding-right: 12px;
+    color: var(--code-gutter);
+    user-select: none;
     font-variant-numeric: tabular-nums;
   }
-  .section-title {
-    font-size: 20px;
+  .code-txt {
+    white-space: pre;
+    color: var(--code-text);
+  }
+  .code-trunc {
+    padding: 6px 14px;
+    font-size: 11.5px;
+    color: var(--code-gutter);
+    border-top: 1px solid var(--code-border);
+  }
+
+  /* Line-by-line annotated table */
+  .lbl-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12.5px;
+  }
+  .lbl-table td {
+    padding: 7px 10px;
+    border-bottom: 1px solid var(--code-border);
+    vertical-align: top;
+  }
+  .lbl-code-cell {
+    background: var(--code-bg);
+    color: var(--code-text);
+    font-family: "JetBrains Mono", "Cascadia Code", Consolas, monospace;
+    width: 56%;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .lbl-note-cell {
+    background: var(--surface-subtle);
+    color: var(--text);
+    width: 44%;
+    font-family: inherit;
+  }
+
+  /* Explain callout right below code (hairline top, NOT nested card) */
+  .code-explain {
+    background: var(--surface-subtle);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 12px 14px;
+    margin-top: 8px;
+  }
+  .code-explain-label {
+    font-size: 11.5px;
     font-weight: 700;
-    margin: 0 0 6px;
+    color: var(--accent);
+    margin-bottom: 4px;
   }
-  .section-sub {
-    color: var(--muted);
-    margin: 0 0 18px;
-    font-size: 14px;
+  .code-explain p {
+    margin: 0;
+    color: var(--text);
+    max-width: 72ch;
   }
-  .grid-2 {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
-    gap: 16px;
-    margin-bottom: 20px;
+  .code-explain ul {
+    margin: 6px 0 0;
+    padding-left: 18px;
+    color: var(--text-2);
   }
+  .code-explain li { margin-bottom: 3px; }
+
   .cmd-box {
     display: flex;
     justify-content: space-between;
@@ -288,70 +749,79 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     gap: 10px;
     background: var(--code-bg);
     color: var(--code-text);
-    padding: 10px 14px;
+    border: 1px solid var(--code-border);
+    padding: 9px 12px;
     border-radius: 8px;
-    font-family: Consolas, "Cascadia Code", monospace;
-    font-size: 12.5px;
-    margin-top: 6px;
+    font-family: "JetBrains Mono", "Cascadia Code", Consolas, monospace;
+    font-size: 12.2px;
+    margin-top: 5px;
     overflow-x: auto;
   }
   .copy-btn {
-    border: 1px solid #334155;
-    background: #1e293b;
-    color: #e2e8f0;
-    padding: 4px 10px;
+    border: 1px solid var(--code-border);
+    background: var(--code-bar);
+    color: var(--code-text);
+    padding: 4px 9px;
     border-radius: 6px;
     font-size: 11px;
+    font-weight: 600;
     cursor: pointer;
     flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
   }
   .copy-btn:hover { border-color: var(--accent); color: var(--accent); }
+  .copy-inline {
+    border: 1px solid var(--border);
+    background: var(--surface-subtle);
+    color: var(--text-2);
+    padding: 2px 7px;
+    border-radius: 5px;
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+    margin-left: 6px;
+  }
+  .copy-inline:hover { border-color: var(--accent); color: var(--accent); }
+
   .line-pill {
     display: inline-flex;
     align-items: center;
-    font-family: Consolas, monospace;
-    font-size: 12px;
-    background: var(--surface-2);
+    gap: 5px;
+    font-family: "JetBrains Mono", "Cascadia Code", Consolas, monospace;
+    font-size: 11.8px;
+    background: var(--surface-subtle);
     border: 1px solid var(--border);
     color: var(--accent);
-    padding: 2px 8px;
+    padding: 3px 8px;
     border-radius: 6px;
     cursor: pointer;
     max-width: 100%;
     text-align: left;
     overflow-wrap: anywhere;
   }
-  .line-pill:hover { border-color: var(--accent); }
-  .pill-row {
+  .line-pill:hover { border-color: var(--accent); background: var(--accent-soft); }
+
+  /* Explorer layout */
+  .explorer-controls {
     display: flex;
     flex-wrap: wrap;
-    gap: 8px;
-    margin-bottom: 16px;
+    justify-content: space-between;
     align-items: center;
-  }
-  .filter-chip {
-    border: 1px solid var(--border);
-    background: var(--surface);
-    color: var(--muted);
-    padding: 6px 12px;
-    border-radius: 999px;
-    font-size: 12.5px;
-    font-weight: 600;
-    cursor: pointer;
-  }
-  .filter-chip.active {
-    background: var(--accent-soft);
-    color: var(--accent);
-    border-color: var(--accent);
+    gap: 10px;
   }
   .explorer-grid {
     display: grid;
-    grid-template-columns: 350px 1fr;
-    gap: 16px;
+    grid-template-columns: 330px minmax(0, 1fr);
+    gap: 18px;
     align-items: start;
   }
-  .tree-card {
-    padding: 14px;
+  .tree-panel {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 12px;
     display: flex;
     flex-direction: column;
     gap: 10px;
@@ -364,35 +834,31 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     padding-bottom: 8px;
     border-bottom: 1px solid var(--border);
   }
-  .tree-actions {
-    display: flex;
-    gap: 6px;
-  }
   .mini-btn {
     border: 1px solid var(--border);
-    background: var(--surface-2);
-    color: var(--muted);
+    background: var(--surface-subtle);
+    color: var(--text-2);
     padding: 3px 8px;
     border-radius: 6px;
     font-size: 11px;
     font-weight: 600;
     cursor: pointer;
   }
-  .mini-btn:hover { color: var(--text); border-color: var(--accent); }
+  .mini-btn:hover { color: var(--text); border-color: var(--border-strong); }
   .file-tree {
-    max-height: 68vh;
+    max-height: 70vh;
     overflow-y: auto;
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    gap: 1px;
   }
   .tree-children {
-    margin-left: 12px;
+    margin-left: 11px;
     padding-left: 8px;
     border-left: 1px solid var(--border);
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    gap: 1px;
   }
   .folder-btn {
     width: 100%;
@@ -400,8 +866,8 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     border: 1px solid transparent;
     background: transparent;
     color: var(--text);
-    padding: 6px 8px;
-    border-radius: 7px;
+    padding: 5px 7px;
+    border-radius: 6px;
     cursor: pointer;
     font-size: 12.5px;
     font-weight: 600;
@@ -410,105 +876,120 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     align-items: center;
     gap: 6px;
   }
-  .folder-btn:hover { background: var(--surface-2); }
+  .folder-btn:hover { background: var(--surface-subtle); }
   .folder-left {
-    display: flex;
+    display: inline-flex;
     align-items: center;
     gap: 6px;
     min-width: 0;
   }
   .folder-name {
-    font-family: Consolas, "Cascadia Code", monospace;
+    font-family: "JetBrains Mono", "Cascadia Code", Consolas, monospace;
+    font-size: 12.2px;
     overflow-wrap: anywhere;
   }
-  .folder-chevron {
-    color: var(--accent);
-    font-size: 11px;
-    width: 12px;
-    display: inline-block;
-    flex-shrink: 0;
-  }
   .folder-meta {
-    display: flex;
+    display: inline-flex;
     align-items: center;
     gap: 5px;
     flex-shrink: 0;
     font-size: 11px;
-    color: var(--muted);
+    color: var(--text-3);
+    font-variant-numeric: tabular-nums;
   }
   .file-item {
     width: 100%;
     text-align: left;
     border: 1px solid transparent;
     background: transparent;
-    color: var(--text);
-    padding: 6px 8px;
-    border-radius: 7px;
+    color: var(--text-2);
+    padding: 5px 7px;
+    border-radius: 6px;
     cursor: pointer;
-    font-size: 12.5px;
-    font-family: Consolas, "Cascadia Code", monospace;
+    font-size: 12.2px;
+    font-family: "JetBrains Mono", "Cascadia Code", Consolas, monospace;
     display: flex;
     justify-content: space-between;
     gap: 8px;
     align-items: center;
   }
-  .file-item span:first-child { min-width: 0; overflow-wrap: anywhere; }
-  .file-item span:last-child { flex-shrink: 0; }
-  .file-item:hover { background: var(--surface-2); }
+  .file-item-left {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+  .file-item-name { min-width: 0; overflow-wrap: anywhere; }
+  .file-item-right { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; }
+  .file-item:hover { background: var(--surface-subtle); color: var(--text); }
   .file-item.active {
     background: var(--accent-soft);
-    border-color: var(--accent);
+    border-color: var(--accent-border);
     color: var(--accent);
+    font-weight: 600;
   }
-  .journey-steps {
+
+  /* Clean flat list rows (no card-in-card, no left-bar accent) */
+  .entry-row {
+    padding: 16px 0;
+    border-bottom: 1px solid var(--border);
+  }
+  .entry-row:first-child { padding-top: 0; }
+  .entry-row:last-child { border-bottom: none; padding-bottom: 0; }
+  .entry-head {
     display: flex;
-    flex-direction: column;
-    gap: 12px;
-    position: relative;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 6px;
   }
-  .step-card {
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-left: 4px solid var(--accent);
-    border-radius: 10px;
-    padding: 14px 16px;
-  }
-  .risk-card {
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: 12px;
-    padding: 16px;
-    margin-bottom: 12px;
-  }
+
+  /* Tables */
   .table-wrap { overflow-x: auto; }
-  table {
+  table.data-table {
     width: 100%;
     border-collapse: collapse;
     font-size: 13px;
   }
-  th, td {
+  table.data-table th, table.data-table td {
     text-align: left;
-    padding: 10px 12px;
+    padding: 9px 11px;
     border-bottom: 1px solid var(--border);
     vertical-align: top;
   }
-  th {
-    color: var(--muted);
-    font-size: 11.5px;
+  table.data-table th {
+    color: var(--text-3);
+    font-size: 11px;
+    font-weight: 600;
     text-transform: uppercase;
-    letter-spacing: 0.05em;
+    letter-spacing: 0.04em;
   }
-  .mono { font-family: Consolas, "Cascadia Code", monospace; font-size: 12.5px; }
+  table.data-table tbody tr:last-child td { border-bottom: none; }
+
+  .notice-bar {
+    background: var(--accent-soft);
+    border: 1px solid var(--accent-border);
+    color: var(--text);
+    padding: 9px 13px;
+    border-radius: 8px;
+    font-size: 12.5px;
+    margin-bottom: 12px;
+  }
+
+  .mono { font-family: "JetBrains Mono", "Cascadia Code", Consolas, monospace; font-size: 12.2px; }
   td.mono, h2.mono { overflow-wrap: anywhere; }
-  .muted { color: var(--muted); }
-  .stack-gap { display: flex; flex-direction: column; gap: 14px; }
-  .layout > *, .grid-2 > *, .explorer-grid > *, .stack-gap > * { min-width: 0; }
-  @media (max-width: 920px) {
+  .muted { color: var(--text-2); }
+  .layout > *, .grid-2 > *, .explorer-grid > *, .stack-lg > *, .stack-md > * { min-width: 0; }
+
+  @media (max-width: 960px) {
     .layout { grid-template-columns: 1fr; }
     .sidebar { position: static; height: auto; border-right: none; border-bottom: 1px solid var(--border); }
     .explorer-grid, .grid-2 { grid-template-columns: minmax(0, 1fr); }
-    .table-wrap table { min-width: 560px; }
-    .main { padding: 20px 16px 48px; }
+    .metrics-strip { grid-template-columns: repeat(2, 1fr); }
+    .metric-cell { border-bottom: 1px solid var(--border); }
+    .table-wrap table.data-table { min-width: 560px; }
+    .main { padding: 20px 16px 56px; }
   }
 </style>
 </head>
@@ -516,24 +997,26 @@ HTML_TEMPLATE = """<!DOCTYPE html>
 <div class="layout">
   <aside class="sidebar">
     <div class="brand">
-      <div class="brand-kicker" id="kickerText">Developer Docs</div>
-      <div class="brand-title" id="brandName"></div>
+      <h1 class="brand-title" id="brandName"></h1>
       <div class="brand-meta" id="brandMeta"></div>
     </div>
     <div class="controls">
-      <button class="btn-toggle" id="langBtn" type="button">ID / EN</button>
-      <button class="btn-toggle" id="themeBtn" type="button">Dark / Light</button>
+      <button class="btn-toggle" id="langBtn" type="button"></button>
+      <button class="btn-toggle" id="themeBtn" type="button"></button>
     </div>
     <nav class="nav" id="navMenu"></nav>
   </aside>
   <main class="main">
-    <div class="topbar">
+    <header class="topbar">
       <div>
-        <h1 class="section-title" id="viewTitle"></h1>
-        <p class="section-sub" id="viewSub"></p>
+        <h2 class="page-title" id="viewTitle"></h2>
+        <p class="page-sub" id="viewSub"></p>
       </div>
-      <input class="search-input" id="searchInput" type="search" placeholder="Search files, risks, APIs... (/)" />
-    </div>
+      <div class="search-wrap">
+        <span class="search-icon" id="searchIconSlot"></span>
+        <input class="search-input" id="searchInput" type="search" placeholder="Cari file, risiko, API... (/)" />
+      </div>
+    </header>
     <div id="contentRoot"></div>
   </main>
 </div>
@@ -547,35 +1030,41 @@ HTML_TEMPLATE = """<!DOCTYPE html>
 
   const UI = {
     id: {
-      kicker: "Dokumentasi Developer",
       searchPlaceholder: "Cari file, risiko bug, API... (/)",
       nav: {
         overview: "Ringkasan & Setup",
-        journeys: "Alur Request (Story)",
-        explorer: "Jelajah Kode (FE & BE)",
-        risks: "Radar Bug & Risiko",
+        journeys: "Alur Request",
+        explorer: "Jelajah Kode",
+        risks: "Radar Risiko",
         audits: "Audit Security & Perf",
         ops: "Log, Error & Keputusan"
       },
       sub: {
-        overview: "Peta arsitektur, stack teknologi, dan panduan cepat menjalankan proyek.",
-        journeys: "Ikuti perjalanan data dari UI sampai Database lengkap dengan nomor baris kode.",
-        explorer: "Buka folder untuk melihat daftar file, peran modul, simbol bernomor baris asli, dan risikonya.",
-        risks: "Daftar potensi bug, celah keamanan, dan bottleneck performa di masa depan.",
+        overview: "Arsitektur sistem, akun demo login, dan perintah cepat menjalankan proyek secara lokal.",
+        journeys: "Telusuri perjalanan request dari UI sampai Database lengkap dengan cuplikan kode dan baris asli.",
+        explorer: "Cuplikan kode tampil lebih dulu diikuti penjelasannya. Default fokus pada file proyek (AI & rujukan).",
+        risks: "Daftar potensi bug, celah keamanan, dan bottleneck performa di kemudian hari.",
         audits: "Hasil verifikasi keamanan, performa load/post data, serta katalog endpoint API.",
-        ops: "Panduan Correlation ID, daftar kode error user vs developer, dan keputusan bisnis BRD."
+        ops: "Panduan Correlation ID, matriks kode error user vs developer, dan keputusan bisnis BRD."
       },
-      stats: { files: "Total File", lines: "Total Baris Kode", risks: "Item Radar Risiko", high: "Risiko High", sec: "Cek Security Pass" },
+      stats: {
+        focusFiles: "File Proyek (AI)",
+        allFiles: "Total File Dipindai",
+        lines: "Baris Kode",
+        risks: "Radar Risiko",
+        sec: "Security Pass"
+      },
       copy: "Salin",
-      copied: "Tersalin!",
+      copied: "Tersalin",
       why: "Kenapa berisiko:",
       fix: "Saran perbaikan:",
       noData: "Belum ada data untuk bagian ini.",
-      layerAll: "Semua",
+      layerAll: "Semua Layer",
       sevAll: "Semua Level",
       symbols: "Simbol & Nomor Baris Asli",
       attachedRisks: "Risiko di File Ini",
       quickStart: "Panduan Cepat (Quick Start)",
+      demoAccounts: "Contoh Akun Login (Demo / Seeder)",
       envVars: "Variabel Environment (.env)",
       archLayers: "Arsitektur Lapisan Sistem",
       secAudit: "Audit Keamanan (Security Guard)",
@@ -583,16 +1072,23 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       apis: "Katalog Endpoint API",
       logging: "Structured Logging & Redaction",
       errMatrix: "Matriks Error: User vs Developer",
-      decisions: "Log Keputusan Bisnis (BRD Clarified)",
+      decisions: "Log Keputusan Bisnis (BRD)",
       treeTitle: "Struktur Folder",
-      expandAll: "Buka Semua",
-      collapseAll: "Tutup Semua"
+      expandAll: "Buka",
+      collapseAll: "Tutup",
+      scopeFocus: "Fokus AI & Rujukan",
+      scopeAll: "Semua File",
+      codeHeading: "Cuplikan Kode & Penjelasan",
+      explainLabel: "Penjelasan Fungsi / Alur Logic",
+      lineByLineLabel: "Penjelasan Per Baris Kode",
+      modeFlow: "Mode: Flow Logic (Hemat Token)",
+      modeLine: "Mode: Per Baris Kode",
+      truncatedMsg: "Cuplikan diringkas pada batas tampilan. Buka file asli untuk melihat seluruh baris."
     },
     en: {
-      kicker: "Developer Docs",
-      searchPlaceholder: "Search files, bug risks, APIs... (/)",
+      searchPlaceholder: "Search files, risks, APIs... (/)",
       nav: {
-        overview: "Overview & Quick Start",
+        overview: "Overview & Setup",
         journeys: "Request Journeys",
         explorer: "Codebase Explorer",
         risks: "Bug & Risk Radar",
@@ -600,24 +1096,31 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         ops: "Logs, Errors & Decisions"
       },
       sub: {
-        overview: "Architecture map, technology stack, and quick local setup guide.",
-        journeys: "Follow real request lifecycles from UI to Database with exact source line numbers.",
-        explorer: "Browse folders to inspect each file's role, verified symbol line numbers, and attached risks.",
+        overview: "System architecture, demo login accounts, and quick local setup commands.",
+        journeys: "Trace real request lifecycles from UI to Database with real code excerpts and line numbers.",
+        explorer: "Source code appears first followed by its explanation. Defaults to AI-authored & referenced project files.",
         risks: "Proactive watchlist of potential future bugs, security gaps, and scaling bottlenecks.",
         audits: "Security & Read/Write performance verification results plus the API catalog.",
-        ops: "Correlation ID logging spec, user-vs-developer error matrix, and BRD business decisions."
+        ops: "Correlation ID logging spec, user-vs-developer error matrix, and locked BRD decisions."
       },
-      stats: { files: "Total Files", lines: "Lines of Code", risks: "Risk Radar Items", high: "High Risks", sec: "Security Checks Passed" },
+      stats: {
+        focusFiles: "Project Files (AI)",
+        allFiles: "Total Scanned Files",
+        lines: "Lines of Code",
+        risks: "Risk Radar",
+        sec: "Security Pass"
+      },
       copy: "Copy",
-      copied: "Copied!",
+      copied: "Copied",
       why: "Why it matters:",
       fix: "Recommended fix:",
       noData: "No items recorded for this section.",
-      layerAll: "All",
+      layerAll: "All Layers",
       sevAll: "All Severities",
       symbols: "Symbols & Verified Line Numbers",
       attachedRisks: "Risks in This File",
       quickStart: "Quick Start Commands",
+      demoAccounts: "Demo Login Accounts (Seeder / Local)",
       envVars: "Environment Variables (.env)",
       archLayers: "System Architecture Layers",
       secAudit: "Security Audit (OWASP & Guardrails)",
@@ -625,12 +1128,64 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       apis: "API Endpoint Catalog",
       logging: "Structured Logging & Redaction",
       errMatrix: "Error Matrix: User vs Developer",
-      decisions: "Business Decisions Log (BRD Clarified)",
+      decisions: "Business Decisions Log (BRD)",
       treeTitle: "Folder Tree",
-      expandAll: "Expand All",
-      collapseAll: "Collapse All"
+      expandAll: "Expand",
+      collapseAll: "Collapse",
+      scopeFocus: "AI & Referenced",
+      scopeAll: "All Files",
+      codeHeading: "Code Excerpts & Explanations",
+      explainLabel: "Logic & Purpose",
+      lineByLineLabel: "Line-by-Line Walkthrough",
+      modeFlow: "Mode: Flow Logic (Token-Efficient)",
+      modeLine: "Mode: Line-by-Line",
+      truncatedMsg: "Excerpt capped for readability. Open the source file for full lines."
     }
   };
+
+  // Authored consistent inline SVG icons (1.6 stroke, zero emoji/Unicode icon hacks)
+  const SVG_NS = "http://www.w3.org/2000/svg";
+  const ICONS = {
+    overview: ["M3 10.5L12 3l9 7.5", "M5 9.5V20h14V9.5"],
+    journeys: ["M4 6h6v4H4z", "M14 14h6v4h-6z", "M10 8h4v8"],
+    explorer: ["M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6z"],
+    risks: ["M12 3l9 16H3L12 3z", "M12 9v4", "M12 16h.01"],
+    audits: ["M12 3l7 3v6c0 4.5-3 7.8-7 9-4-1.2-7-4.5-7-9V6l7-3z", "M9.5 12l1.8 1.8 3.7-3.8"],
+    ops: ["M4 6h16", "M4 12h16", "M4 18h10"],
+    search: ["M11 19a8 8 0 1 1 0-16 8 8 0 0 1 0 16z", "M21 21l-4.35-4.35"],
+    chevRight: ["M9 6l6 6-6 6"],
+    chevDown: ["M6 9l6 6 6-6"],
+    folder: ["M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6z"],
+    file: ["M6 3h8l4 4v14H6V3z", "M14 3v4h4"],
+    copy: ["M9 9h11v11H9z", "M5 15H4V4h11v1"],
+    globe: ["M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z", "M3.6 9h16.8", "M3.6 15h16.8", "M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9s1.3-6.3 3.8-9z"],
+    moon: ["M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"],
+    sun: ["M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8z", "M12 2v2", "M12 20v2", "M4.93 4.93l1.41 1.41", "M17.66 17.66l1.41 1.41", "M2 12h2", "M20 12h2", "M4.93 19.07l1.41-1.41", "M17.66 6.34l1.41-1.41"]
+  };
+
+  function icon(name, size) {
+    const sz = size || 14;
+    const svg = document.createElementNS(SVG_NS, "svg");
+    svg.setAttribute("width", String(sz));
+    svg.setAttribute("height", String(sz));
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("fill", "none");
+    svg.setAttribute("stroke", "currentColor");
+    svg.setAttribute("stroke-width", "1.7");
+    svg.setAttribute("stroke-linecap", "round");
+    svg.setAttribute("stroke-linejoin", "round");
+    svg.style.flexShrink = "0";
+    (ICONS[name] || []).forEach((d) => {
+      const p = document.createElementNS(SVG_NS, "path");
+      p.setAttribute("d", d);
+      svg.appendChild(p);
+    });
+    return svg;
+  }
+
+  const FOCUS_SET = new Set(DATA.focusFiles || []);
+  const AUTHORED_SET = new Set(DATA.authoredFiles || []);
+  const REFERENCED_SET = new Set(DATA.referencedFiles || []);
 
   function collectTopFolders(files) {
     const set = new Set();
@@ -641,16 +1196,20 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     return set;
   }
 
+  const initialFiles = (DATA.scan.files || []).filter((f) => !FOCUS_SET.size || FOCUS_SET.has(f.path));
+  const defaultFile = (initialFiles.find((f) => DATA.devDocs.fileNotes && DATA.devDocs.fileNotes[f.path]) || initialFiles[0] || (DATA.scan.files || [])[0] || {}).path || "";
+
   let state = {
     lang: localStorage.getItem("devdocs_lang") || "id",
     theme: localStorage.getItem("devdocs_theme") || "dark",
     tab: "overview",
     search: "",
     layerFilter: "ALL",
+    scopeMode: FOCUS_SET.size ? "focus" : "all",
     sevFilter: "ALL",
-    selectedFile: (DATA.scan.files && DATA.scan.files[0] && DATA.scan.files[0].path) || "",
+    selectedFile: defaultFile,
     selectedJourney: (DATA.devDocs.requestJourneys && DATA.devDocs.requestJourneys[0] && DATA.devDocs.requestJourneys[0].id) || "",
-    expandedFolders: collectTopFolders(DATA.scan.files || [])
+    expandedFolders: collectTopFolders(initialFiles)
   };
 
   function expandAncestors(filePath) {
@@ -662,6 +1221,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       state.expandedFolders.add(acc);
     }
   }
+  expandAncestors(state.selectedFile);
 
   function t(val) {
     if (val && typeof val === "object" && !Array.isArray(val)) {
@@ -705,6 +1265,9 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     if (!filePath) return;
     state.selectedFile = filePath;
     state.layerFilter = "ALL";
+    if (state.scopeMode === "focus" && FOCUS_SET.size && !FOCUS_SET.has(filePath)) {
+      state.scopeMode = "all";
+    }
     expandAncestors(filePath);
     state.tab = "explorer";
     render();
@@ -715,26 +1278,75 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     return el("button", {
       type: "button",
       class: "line-pill",
-      text: label,
       onClick: () => jumpToFile(file)
+    }, [icon("file", 12), el("span", { text: label })]);
+  }
+
+  function copyInlineBtn(value) {
+    const u = UI[state.lang];
+    const btn = el("button", {
+      type: "button",
+      class: "copy-inline",
+      text: u.copy,
+      onClick: () => {
+        if (navigator.clipboard) navigator.clipboard.writeText(value);
+        btn.textContent = u.copied;
+        setTimeout(() => { btn.textContent = u.copy; }, 1300);
+      }
     });
+    return btn;
   }
 
   function copyCmdBlock(label, cmd) {
+    const u = UI[state.lang];
     const btn = el("button", {
       type: "button",
       class: "copy-btn",
-      text: UI[state.lang].copy,
       onClick: () => {
         if (navigator.clipboard) navigator.clipboard.writeText(cmd);
-        btn.textContent = UI[state.lang].copied;
-        setTimeout(() => { btn.textContent = UI[state.lang].copy; }, 1400);
+        btn.replaceChildren(icon("copy", 12), el("span", { text: u.copied }));
+        setTimeout(() => { btn.replaceChildren(icon("copy", 12), el("span", { text: u.copy })); }, 1300);
       }
-    });
+    }, [icon("copy", 12), el("span", { text: u.copy })]);
     return el("div", {}, [
-      el("div", { class: "muted", text: label }),
+      el("div", { class: "muted", style: "font-size:12.5px;font-weight:500;", text: label }),
       el("div", { class: "cmd-box" }, [el("code", { text: cmd }), btn])
     ]);
+  }
+
+  function renderCodeSnippetBox(title, rangeLabel, snippet) {
+    if (!snippet || !snippet.lines || !snippet.lines.length) return null;
+    const u = UI[state.lang];
+    const rawCode = snippet.lines.map((l) => l.code).join("\n");
+    const copyBtn = el("button", {
+      type: "button",
+      class: "copy-btn",
+      onClick: () => {
+        if (navigator.clipboard) navigator.clipboard.writeText(rawCode);
+        copyBtn.replaceChildren(icon("copy", 12), el("span", { text: u.copied }));
+        setTimeout(() => { copyBtn.replaceChildren(icon("copy", 12), el("span", { text: u.copy })); }, 1300);
+      }
+    }, [icon("copy", 12), el("span", { text: u.copy })]);
+
+    const scroll = el("div", { class: "code-scroll" });
+    snippet.lines.forEach((ln) => {
+      scroll.appendChild(el("div", { class: "code-row" }, [
+        el("span", { class: "code-ln", text: String(ln.n) }),
+        el("span", { class: "code-txt", text: ln.code })
+      ]));
+    });
+
+    const frame = el("div", { class: "code-frame" }, [
+      el("div", { class: "code-header" }, [
+        el("span", { class: "mono", style: "font-weight:600;", text: title + (rangeLabel ? "  (" + rangeLabel + ")" : "") }),
+        copyBtn
+      ]),
+      scroll
+    ]);
+    if (snippet.truncated) {
+      frame.appendChild(el("div", { class: "code-trunc", text: u.truncatedMsg }));
+    }
+    return frame;
   }
 
   function buildFolderTree(files, riskMap) {
@@ -773,7 +1385,6 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     const sortedFolders = Array.from(node.folders.values()).sort((a, b) => a.name.localeCompare(b.name));
     sortedFolders.forEach((folder) => {
       const isOpen = forceExpand || state.expandedFolders.has(folder.fullPath);
-      const chevron = isOpen ? "▾" : "▸";
       const folderBtn = el("button", {
         type: "button",
         class: "folder-btn",
@@ -784,7 +1395,8 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         }
       }, [
         el("span", { class: "folder-left" }, [
-          el("span", { class: "folder-chevron", text: chevron }),
+          icon(isOpen ? "chevDown" : "chevRight", 13),
+          icon("folder", 13),
           el("span", { class: "folder-name", text: folder.name + "/" })
         ]),
         el("span", { class: "folder-meta" }, [
@@ -804,16 +1416,23 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     const sortedFiles = node.files.slice().sort((a, b) => a.basename.localeCompare(b.basename));
     sortedFiles.forEach((entry) => {
       const f = entry.file;
+      const refOnly = !AUTHORED_SET.has(f.path) && REFERENCED_SET.has(f.path);
       frag.appendChild(el("button", {
         type: "button",
         class: "file-item" + (state.selectedFile === f.path ? " active" : ""),
         title: f.path,
         onClick: () => { state.selectedFile = f.path; render(); }
       }, [
-        el("span", { text: entry.basename }),
-        entry.riskCount
-          ? el("span", { class: "badge badge-medium", text: String(entry.riskCount) })
-          : el("span", { class: "muted", text: f.lines + "L" })
+        el("span", { class: "file-item-left" }, [
+          icon("file", 12),
+          el("span", { class: "file-item-name", text: entry.basename })
+        ]),
+        el("span", { class: "file-item-right" }, [
+          refOnly ? el("span", { class: "badge badge-neutral", text: "Ref" }) : null,
+          entry.riskCount
+            ? el("span", { class: "badge badge-medium", text: String(entry.riskCount) })
+            : el("span", { class: "muted", style: "font-size:11px;", text: f.lines + "L" })
+        ])
       ]));
     });
 
@@ -824,59 +1443,101 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     const u = UI[state.lang];
     const sum = DATA.scan.summary || {};
     const risks = DATA.risks || [];
-    const highCount = risks.filter((r) => r.severity === "High").length;
     const secChecks = DATA.devDocs.securityAudit || [];
     const secPass = secChecks.filter((c) => String(c.status).toUpperCase() === "PASS").length;
 
-    const root = el("div", { class: "stack-gap" });
+    const root = el("div", { class: "stack-lg" });
 
-    root.appendChild(el("div", { class: "stats-grid" }, [
-      el("div", { class: "stat-card" }, [el("div", { class: "stat-label", text: u.stats.files }), el("div", { class: "stat-val", text: String(sum.totalFiles || 0) })]),
-      el("div", { class: "stat-card" }, [el("div", { class: "stat-label", text: u.stats.lines }), el("div", { class: "stat-val", text: String(sum.totalLines || 0) })]),
-      el("div", { class: "stat-card" }, [el("div", { class: "stat-label", text: u.stats.risks }), el("div", { class: "stat-val", text: String(risks.length) })]),
-      el("div", { class: "stat-card" }, [el("div", { class: "stat-label", text: u.stats.high }), el("div", { class: "stat-val", text: String(highCount) })]),
-      el("div", { class: "stat-card" }, [el("div", { class: "stat-label", text: u.stats.sec }), el("div", { class: "stat-val", text: secPass + "/" + secChecks.length })])
+    // Compact architectural metrics ribbon
+    root.appendChild(el("div", { class: "metrics-strip" }, [
+      el("div", { class: "metric-cell" }, [el("div", { class: "metric-k", text: u.stats.focusFiles }), el("div", { class: "metric-v", text: String(FOCUS_SET.size || sum.totalFiles || 0) })]),
+      el("div", { class: "metric-cell" }, [el("div", { class: "metric-k", text: u.stats.allFiles }), el("div", { class: "metric-v", text: String(sum.totalFiles || 0) })]),
+      el("div", { class: "metric-cell" }, [el("div", { class: "metric-k", text: u.stats.lines }), el("div", { class: "metric-v", text: Number(sum.totalLines || 0).toLocaleString() })]),
+      el("div", { class: "metric-cell" }, [el("div", { class: "metric-k", text: u.stats.risks }), el("div", { class: "metric-v", text: String(risks.length) })]),
+      el("div", { class: "metric-cell" }, [el("div", { class: "metric-k", text: u.stats.sec }), el("div", { class: "metric-v", text: secPass + "/" + secChecks.length })])
     ]));
 
+    // Summary & Stack + Architecture Layers inside one clean surface separated by hairlines
     const stack = (DATA.project && DATA.project.stack) || {};
-    root.appendChild(el("div", { class: "card" }, [
-      el("div", { class: "pill-row" }, [
+    const overviewPanel = el("div", { class: "panel" });
+
+    overviewPanel.appendChild(el("div", { class: "section-block" }, [
+      el("div", { class: "pill-row", style: "margin-bottom:10px;" }, [
         stack.tier ? el("span", { class: "badge badge-accent", text: stack.tier }) : null,
         stack.frontend ? el("span", { class: "badge badge-neutral", text: "FE: " + stack.frontend }) : null,
         stack.backend ? el("span", { class: "badge badge-neutral", text: "BE: " + stack.backend }) : null,
         stack.database ? el("span", { class: "badge badge-neutral", text: "DB: " + stack.database }) : null
       ]),
-      el("p", { text: t(DATA.devDocs.summary || (DATA.project && DATA.project.tagline) || "") })
+      el("p", { class: "prose", text: t(DATA.devDocs.summary || (DATA.project && DATA.project.tagline) || "") })
     ]));
 
     const layers = DATA.devDocs.architectureLayers || [];
     if (layers.length) {
-      const lGrid = el("div", { class: "grid-2" }, layers.map((ly) =>
-        el("div", { class: "card" }, [
-          el("div", { style: "display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;" }, [
-            el("strong", { text: ly.layer }),
-            el("span", { class: "badge badge-accent", text: ly.tech || "" })
-          ]),
-          el("p", { class: "muted", text: t(ly.responsibility) }),
-          ly.entryPath ? fileLinePill(ly.entryPath, "") : null
-        ])
-      ));
-      root.appendChild(el("div", {}, [el("h2", { class: "section-title", text: u.archLayers }), lGrid]));
+      const tbl = el("table", { class: "data-table" }, [
+        el("thead", {}, el("tr", {}, [el("th", { text: "Layer" }), el("th", { text: "Tech" }), el("th", { text: "Responsibility" }), el("th", { text: "Entry" })])),
+        el("tbody", {}, layers.map((ly) =>
+          el("tr", {}, [
+            el("td", { style: "font-weight:600;", text: ly.layer || "" }),
+            el("td", {}, el("span", { class: "badge badge-neutral", text: ly.tech || "" })),
+            el("td", { class: "muted", text: t(ly.responsibility) }),
+            el("td", {}, ly.entryPath ? fileLinePill(ly.entryPath, "") : el("span", { text: "-" }))
+          ])
+        ))
+      ]);
+      overviewPanel.appendChild(el("div", { class: "section-block" }, [
+        el("h3", { class: "sec-h", text: u.archLayers }),
+        el("div", { class: "table-wrap" }, tbl)
+      ]));
+    }
+    root.appendChild(overviewPanel);
+
+    // Demo Login Accounts section (directly requested for dev onboarding)
+    const demo = DATA.devDocs.demoAccounts || null;
+    if (demo && demo.accounts && demo.accounts.length) {
+      const demoPanel = el("div", { class: "panel" });
+      demoPanel.appendChild(el("h3", { class: "sec-h" }, [
+        el("span", { text: u.demoAccounts }),
+        demo.defaultPassword ? el("span", { class: "badge badge-neutral mono", text: "Default Password: " + demo.defaultPassword }) : null
+      ]));
+      if (demo.note) {
+        demoPanel.appendChild(el("div", { class: "notice-bar", text: t(demo.note) }));
+      }
+      const dTbl = el("table", { class: "data-table" }, [
+        el("thead", {}, el("tr", {}, [
+          el("th", { text: "Role" }),
+          el("th", { text: "Email / Login" }),
+          el("th", { text: "Password" }),
+          el("th", { text: state.lang === "id" ? "Skenario Uji" : "Test Scenario" })
+        ])),
+        el("tbody", {}, demo.accounts.map((acc) => {
+          const emailVal = acc.email || acc.username || "";
+          const passVal = acc.password || demo.defaultPassword || "";
+          return el("tr", {}, [
+            el("td", {}, el("span", { class: "badge badge-accent", text: acc.role || "" })),
+            el("td", { class: "mono" }, [el("span", { text: emailVal }), emailVal ? copyInlineBtn(emailVal) : null]),
+            el("td", { class: "mono" }, [el("span", { text: passVal }), passVal ? copyInlineBtn(passVal) : null]),
+            el("td", { class: "muted", text: t(acc.purpose || acc.note || "") })
+          ]);
+        }))
+      ]);
+      demoPanel.appendChild(el("div", { class: "table-wrap" }, dTbl));
+      root.appendChild(demoPanel);
     }
 
+    // Quick Start & Environment Variables
     const qs = DATA.devDocs.quickStart || {};
     const cmds = qs.commands || [];
     const envs = qs.envVars || [];
-    const twoCol = el("div", { class: "grid-2" });
+    const setupGrid = el("div", { class: "grid-2" });
 
-    const qsCard = el("div", { class: "card stack-gap" }, [el("strong", { text: u.quickStart })]);
-    if (cmds.length) cmds.forEach((c) => qsCard.appendChild(copyCmdBlock(t(c.label), c.cmd || "")));
-    else qsCard.appendChild(el("p", { class: "muted", text: u.noData }));
-    twoCol.appendChild(qsCard);
+    const qsPanel = el("div", { class: "panel stack-md" }, [el("h3", { class: "sec-h", style: "margin-bottom:0;", text: u.quickStart })]);
+    if (cmds.length) cmds.forEach((c) => qsPanel.appendChild(copyCmdBlock(t(c.label), c.cmd || "")));
+    else qsPanel.appendChild(el("p", { class: "muted", text: u.noData }));
+    setupGrid.appendChild(qsPanel);
 
-    const envCard = el("div", { class: "card" }, [el("strong", { text: u.envVars })]);
+    const envPanel = el("div", { class: "panel" }, [el("h3", { class: "sec-h", text: u.envVars })]);
     if (envs.length) {
-      const tbl = el("table", {}, [
+      const tbl = el("table", { class: "data-table" }, [
         el("thead", {}, el("tr", {}, [el("th", { text: "Key" }), el("th", { text: "Purpose" })])),
         el("tbody", {}, envs.map((ev) =>
           el("tr", {}, [
@@ -885,61 +1546,76 @@ HTML_TEMPLATE = """<!DOCTYPE html>
           ])
         ))
       ]);
-      envCard.appendChild(el("div", { class: "table-wrap", style: "margin-top:10px;" }, tbl));
+      envPanel.appendChild(el("div", { class: "table-wrap" }, tbl));
     } else {
-      envCard.appendChild(el("p", { class: "muted", text: u.noData }));
+      envPanel.appendChild(el("p", { class: "muted", text: u.noData }));
     }
-    twoCol.appendChild(envCard);
-    root.appendChild(twoCol);
+    setupGrid.appendChild(envPanel);
+    root.appendChild(setupGrid);
 
     return root;
   }
 
   function renderJourneys() {
+    const u = UI[state.lang];
     const journeys = DATA.devDocs.requestJourneys || [];
-    if (!journeys.length) return el("div", { class: "card muted", text: UI[state.lang].noData });
+    if (!journeys.length) return el("div", { class: "panel muted", text: u.noData });
 
-    const root = el("div", { class: "stack-gap" });
-    const tabs = el("div", { class: "pill-row" }, journeys.map((j) =>
+    const root = el("div", { class: "stack-lg" });
+    root.appendChild(el("div", { class: "pill-row" }, journeys.map((j) =>
       el("button", {
         type: "button",
         class: "filter-chip" + (state.selectedJourney === j.id ? " active" : ""),
         text: t(j.title),
         onClick: () => { state.selectedJourney = j.id; render(); }
       })
-    ));
-    root.appendChild(tabs);
+    )));
 
     const active = journeys.find((j) => j.id === state.selectedJourney) || journeys[0];
-    root.appendChild(el("div", { class: "card" }, [
-      el("h2", { class: "section-title", text: t(active.title) }),
-      el("p", { class: "muted", text: t(active.description) })
+    const panel = el("div", { class: "panel" });
+    panel.appendChild(el("div", { class: "section-block" }, [
+      el("h3", { class: "sec-h", text: t(active.title) }),
+      el("p", { class: "prose", text: t(active.description) })
     ]));
 
-    const stepsWrap = el("div", { class: "journey-steps" });
+    const stepsWrap = el("div", { class: "section-block" });
     (active.steps || []).forEach((st, idx) => {
-      stepsWrap.appendChild(el("div", { class: "step-card" }, [
-        el("div", { style: "display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:6px;" }, [
-          el("div", { style: "display:flex;align-items:center;gap:8px;" }, [
+      const row = el("div", { class: "entry-row" }, [
+        el("div", { class: "entry-head" }, [
+          el("div", { class: "pill-row" }, [
             el("span", { class: "badge badge-accent", text: (idx + 1) + ". " + (st.stage || "STEP") }),
             el("strong", { text: t(st.title) })
           ]),
           st.file ? fileLinePill(st.file, st.lines || "") : null
-        ]),
-        el("p", { class: "muted", style: "margin:4px 0 0;", text: t(st.detail) })
+        ])
+      ]);
+      // Show code snippet FIRST if available, then explanation directly below
+      if (st.snippet) {
+        row.appendChild(renderCodeSnippetBox(st.file || t(st.title), st.lines ? "L" + st.lines : "", st.snippet));
+      }
+      row.appendChild(el("div", { class: "code-explain" }, [
+        el("div", { class: "code-explain-label", text: u.explainLabel }),
+        el("p", { text: t(st.detail) })
       ]));
+      stepsWrap.appendChild(row);
     });
-    root.appendChild(stepsWrap);
+    panel.appendChild(stepsWrap);
+    root.appendChild(panel);
     return root;
   }
 
   function renderExplorer() {
     const u = UI[state.lang];
-    const files = DATA.scan.files || [];
-    const layers = ["ALL"].concat(Array.from(new Set(files.map((f) => f.layer))));
-    const q = state.search.trim().toLowerCase();
+    const allFiles = DATA.scan.files || [];
+    const scopedFiles = state.scopeMode === "focus" && FOCUS_SET.size
+      ? allFiles.filter((f) => FOCUS_SET.has(f.path))
+      : allFiles;
 
-    const filtered = files.filter((f) => {
+    const layers = ["ALL"].concat(Array.from(new Set(scopedFiles.map((f) => f.layer))));
+    if (layers.indexOf(state.layerFilter) === -1) state.layerFilter = "ALL";
+
+    const q = state.search.trim().toLowerCase();
+    const filtered = scopedFiles.filter((f) => {
       if (state.layerFilter !== "ALL" && f.layer !== state.layerFilter) return false;
       if (q && !f.path.toLowerCase().includes(q)) return false;
       return true;
@@ -951,23 +1627,45 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     });
 
     const treeRoot = buildFolderTree(filtered, riskMap);
+    const root = el("div", { class: "stack-md" });
 
-    const root = el("div", { class: "stack-gap" });
-    root.appendChild(el("div", { class: "pill-row" }, layers.map((ly) =>
-      el("button", {
-        type: "button",
-        class: "filter-chip" + (state.layerFilter === ly ? " active" : ""),
-        text: ly === "ALL" ? u.layerAll : ly,
-        onClick: () => { state.layerFilter = ly; render(); }
-      })
-    )));
+    // Top explorer controls: Focus vs All Files segmented toggle + Layer filters + Mode indicator
+    const modeTag = (DATA.devDocs.explanationMode || "flow") === "line-by-line" ? u.modeLine : u.modeFlow;
+    root.appendChild(el("div", { class: "explorer-controls" }, [
+      el("div", { class: "pill-row" }, [
+        FOCUS_SET.size ? el("div", { class: "segmented" }, [
+          el("button", {
+            type: "button",
+            class: "seg-btn" + (state.scopeMode === "focus" ? " active" : ""),
+            text: u.scopeFocus + " (" + FOCUS_SET.size + ")",
+            onClick: () => { state.scopeMode = "focus"; render(); }
+          }),
+          el("button", {
+            type: "button",
+            class: "seg-btn" + (state.scopeMode === "all" ? " active" : ""),
+            text: u.scopeAll + " (" + allFiles.length + ")",
+            onClick: () => { state.scopeMode = "all"; render(); }
+          })
+        ]) : null,
+        ...layers.map((ly) =>
+          el("button", {
+            type: "button",
+            class: "filter-chip" + (state.layerFilter === ly ? " active" : ""),
+            text: ly === "ALL" ? u.layerAll : ly,
+            onClick: () => { state.layerFilter = ly; render(); }
+          })
+        )
+      ]),
+      el("span", { class: "badge badge-neutral", text: modeTag })
+    ]));
 
     const grid = el("div", { class: "explorer-grid" });
-    const treeCard = el("div", { class: "card tree-card" });
 
-    treeCard.appendChild(el("div", { class: "tree-toolbar" }, [
-      el("strong", { style: "font-size:13px;", text: u.treeTitle + " (" + filtered.length + ")" }),
-      el("div", { class: "tree-actions" }, [
+    // Left panel: Collapsible Folder Tree
+    const treePanel = el("div", { class: "tree-panel" });
+    treePanel.appendChild(el("div", { class: "tree-toolbar" }, [
+      el("strong", { style: "font-size:12.5px;", text: u.treeTitle + " (" + filtered.length + ")" }),
+      el("div", { style: "display:flex;gap:5px;" }, [
         el("button", {
           type: "button",
           class: "mini-btn",
@@ -993,80 +1691,126 @@ HTML_TEMPLATE = """<!DOCTYPE html>
 
     const treeBody = el("div", { class: "file-tree" });
     if (!filtered.length) {
-      treeBody.appendChild(el("div", { class: "muted", text: u.noData }));
+      treeBody.appendChild(el("div", { class: "muted", style: "padding:8px;", text: u.noData }));
     } else {
       treeBody.appendChild(renderTreeNode(treeRoot, Boolean(q)));
     }
-    treeCard.appendChild(treeBody);
-    grid.appendChild(treeCard);
+    treePanel.appendChild(treeBody);
+    grid.appendChild(treePanel);
 
-    const current = files.find((f) => f.path === state.selectedFile) || filtered[0];
-    const detailCard = el("div", { class: "card stack-gap" });
+    // Right panel: File Details (Code FIRST -> Explanation -> Symbols -> Risks)
+    const current = filtered.find((f) => f.path === state.selectedFile) || allFiles.find((f) => f.path === state.selectedFile) || filtered[0];
+    const detailPanel = el("div", { class: "panel" });
     if (!current) {
-      detailCard.appendChild(el("div", { class: "muted", text: u.noData }));
+      detailPanel.appendChild(el("div", { class: "muted", text: u.noData }));
     } else {
       const note = (DATA.devDocs.fileNotes && DATA.devDocs.fileNotes[current.path]) || null;
-      detailCard.appendChild(el("div", {}, [
+      const isAuthored = AUTHORED_SET.has(current.path);
+      const isRefOnly = !isAuthored && REFERENCED_SET.has(current.path);
+
+      detailPanel.appendChild(el("div", { class: "section-block" }, [
         el("div", { class: "pill-row", style: "margin-bottom:8px;" }, [
           el("span", { class: "badge badge-accent", text: current.layer }),
           el("span", { class: "badge badge-neutral", text: current.language }),
-          el("span", { class: "badge badge-neutral", text: current.lines + " lines" })
+          el("span", { class: "badge badge-neutral", text: current.lines + " lines" }),
+          isAuthored ? el("span", { class: "badge badge-pass", text: "AI / Project" }) : null,
+          isRefOnly ? el("span", { class: "badge badge-neutral", text: "Referenced" }) : null
         ]),
-        el("h2", { class: "section-title mono", text: current.path }),
-        note && note.role ? el("p", { class: "muted", text: t(note.role) }) : null
+        el("h2", { class: "mono", style: "font-size:17px;margin:0 0 6px;font-weight:700;", text: current.path }),
+        note && note.role ? el("p", { class: "prose", text: t(note.role) }) : null
       ]));
 
+      // 1) Bundled Flow Logic Highlights: REAL CODE FIRST, then Explanation directly below
       if (note && note.keyHighlights && note.keyHighlights.length) {
-        const hlWrap = el("div", { class: "stack-gap" });
+        const hlSec = el("div", { class: "section-block" }, [
+          el("h3", { class: "sec-h", text: u.codeHeading })
+        ]);
         note.keyHighlights.forEach((h) => {
-          hlWrap.appendChild(el("div", { class: "step-card" }, [
-            el("div", { style: "display:flex;justify-content:space-between;gap:8px;align-items:center;" }, [
+          const row = el("div", { class: "entry-row" });
+          const snipBox = renderCodeSnippetBox(h.symbol || current.path, h.lines ? "L" + h.lines : "", h.snippet);
+          if (snipBox) {
+            row.appendChild(snipBox);
+          } else {
+            row.appendChild(el("div", { class: "entry-head" }, [
               el("strong", { class: "mono", text: h.symbol || "" }),
               el("span", { class: "badge badge-neutral mono", text: "L" + (h.lines || "?") })
-            ]),
-            el("p", { class: "muted", style: "margin:4px 0 0;", text: t(h.note) })
-          ]));
+            ]));
+          }
+
+          const explainBox = el("div", { class: "code-explain" }, [
+            el("div", { class: "code-explain-label", text: u.explainLabel + (h.symbol ? " — " + h.symbol : "") }),
+            el("p", { text: t(h.note) })
+          ]);
+          if (h.flowSteps && h.flowSteps.length) {
+            explainBox.appendChild(el("ul", {}, h.flowSteps.map((st) => el("li", { text: t(st) }))));
+          }
+          row.appendChild(explainBox);
+          hlSec.appendChild(row);
         });
-        detailCard.appendChild(hlWrap);
+        detailPanel.appendChild(hlSec);
       }
 
+      // 2) Optional Line-by-Line Annotated Walkthrough (Mode 2)
+      if (note && note.lineNotes && note.lineNotes.length) {
+        const lblSec = el("div", { class: "section-block" }, [
+          el("h3", { class: "sec-h", text: u.lineByLineLabel })
+        ]);
+        const tbl = el("table", { class: "lbl-table" }, [
+          el("tbody", {}, note.lineNotes.map((ln) => {
+            const codeText = ln.snippet && ln.snippet.lines
+              ? ln.snippet.lines.map((x) => String(x.n).padStart(3, " ") + " | " + x.code).join("\n")
+              : "L" + (ln.line || ln.lines || "?");
+            return el("tr", {}, [
+              el("td", { class: "lbl-code-cell", text: codeText }),
+              el("td", { class: "lbl-note-cell", text: t(ln.note) })
+            ]);
+          }))
+        ]);
+        lblSec.appendChild(el("div", { class: "code-frame" }, el("div", { class: "table-wrap" }, tbl)));
+        detailPanel.appendChild(lblSec);
+      }
+
+      // 3) Verified Symbols Table from read-only scanner
       const syms = current.symbols || [];
-      detailCard.appendChild(el("strong", { text: u.symbols }));
+      const symSec = el("div", { class: "section-block" }, [el("h3", { class: "sec-h", text: u.symbols })]);
       if (syms.length) {
-        const tbl = el("table", {}, [
+        const tbl = el("table", { class: "data-table" }, [
           el("thead", {}, el("tr", {}, [el("th", { text: "Kind" }), el("th", { text: "Symbol" }), el("th", { text: "Lines" })])),
           el("tbody", {}, syms.map((s) =>
             el("tr", {}, [
               el("td", {}, el("span", { class: "badge badge-neutral", text: s.kind })),
               el("td", { class: "mono", text: s.name }),
-              el("td", { class: "mono", text: "L" + s.line + (s.endLine && s.endLine > s.line ? "-L" + s.endLine : "") })
+              el("td", { class: "mono muted", text: "L" + s.line + (s.endLine && s.endLine > s.line ? "-L" + s.endLine : "") })
             ])
           ))
         ]);
-        detailCard.appendChild(el("div", { class: "table-wrap" }, tbl));
+        symSec.appendChild(el("div", { class: "table-wrap" }, tbl));
       } else {
-        detailCard.appendChild(el("div", { class: "muted", text: u.noData }));
+        symSec.appendChild(el("p", { class: "muted", text: u.noData }));
       }
+      detailPanel.appendChild(symSec);
 
+      // 4) Attached Risks for this file (flat rows, zero nested cards)
       const fRisks = (DATA.risks || []).filter((r) => r.file === current.path);
       if (fRisks.length) {
-        detailCard.appendChild(el("strong", { text: u.attachedRisks }));
+        const rSec = el("div", { class: "section-block" }, [el("h3", { class: "sec-h", text: u.attachedRisks })]);
         fRisks.forEach((r) => {
-          detailCard.appendChild(el("div", { class: "risk-card" }, [
+          rSec.appendChild(el("div", { class: "entry-row" }, [
             el("div", { class: "pill-row", style: "margin-bottom:6px;" }, [
               sevBadge(r.severity),
               el("span", { class: "badge badge-neutral", text: r.category || "Risk" }),
               el("span", { class: "badge badge-neutral mono", text: "L" + (r.lines || "?") })
             ]),
             el("strong", { text: t(r.title) }),
-            el("p", { class: "muted", text: t(r.why) }),
-            el("p", { text: u.fix + " " + t(r.mitigation) })
+            el("p", { class: "muted", style: "margin:4px 0;", text: t(r.why) }),
+            el("p", { style: "margin:4px 0 0;", text: u.fix + " " + t(r.mitigation) })
           ]));
         });
+        detailPanel.appendChild(rSec);
       }
     }
 
-    grid.appendChild(detailCard);
+    grid.appendChild(detailPanel);
     root.appendChild(grid);
     return root;
   }
@@ -1083,7 +1827,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       return true;
     });
 
-    const root = el("div", { class: "stack-gap" });
+    const root = el("div", { class: "stack-md" });
     root.appendChild(el("div", { class: "pill-row" }, ["ALL", "High", "Medium", "Low"].map((sv) =>
       el("button", {
         type: "button",
@@ -1093,63 +1837,69 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       })
     )));
 
+    const panel = el("div", { class: "panel" });
     if (!risks.length) {
-      root.appendChild(el("div", { class: "card muted", text: u.noData }));
-      return root;
-    }
-
-    risks.forEach((r) => {
-      root.appendChild(el("div", { class: "risk-card" }, [
-        el("div", { style: "display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px;" }, [
-          el("div", { style: "display:flex;gap:8px;align-items:center;" }, [
-            sevBadge(r.severity),
-            el("span", { class: "badge badge-neutral", text: r.category || "Bug" }),
-            r.source ? el("span", { class: "badge badge-neutral", text: r.source }) : null
+      panel.appendChild(el("div", { class: "muted", text: u.noData }));
+    } else {
+      risks.forEach((r) => {
+        panel.appendChild(el("div", { class: "entry-row" }, [
+          el("div", { class: "entry-head" }, [
+            el("div", { class: "pill-row" }, [
+              sevBadge(r.severity),
+              el("span", { class: "badge badge-neutral", text: r.category || "Bug" }),
+              r.source ? el("span", { class: "badge badge-neutral", text: r.source }) : null
+            ]),
+            r.file ? fileLinePill(r.file, r.lines || "") : null
           ]),
-          r.file ? fileLinePill(r.file, r.lines || "") : null
-        ]),
-        el("div", { style: "font-weight:700;font-size:15px;margin-bottom:6px;", text: t(r.title) }),
-        r.excerpt ? el("div", { class: "cmd-box", style: "margin-bottom:8px;" }, el("code", { text: r.excerpt })) : null,
-        el("p", { class: "muted", style: "margin:4px 0;", text: u.why + " " + t(r.why) }),
-        el("p", { style: "margin:4px 0 0;", text: u.fix + " " + t(r.mitigation) })
-      ]));
-    });
+          el("div", { style: "font-weight:600;font-size:14.5px;margin-bottom:5px;", text: t(r.title) }),
+          r.excerpt ? el("div", { class: "cmd-box", style: "margin-bottom:8px;" }, el("code", { text: r.excerpt })) : null,
+          el("p", { class: "muted", style: "margin:4px 0;max-width:74ch;", text: u.why + " " + t(r.why) }),
+          el("p", { style: "margin:4px 0 0;max-width:74ch;", text: u.fix + " " + t(r.mitigation) })
+        ]));
+      });
+    }
+    root.appendChild(panel);
     return root;
   }
 
   function renderAudits() {
     const u = UI[state.lang];
-    const root = el("div", { class: "stack-gap" });
+    const root = el("div", { class: "stack-lg" });
 
-    function auditCard(titleText, items) {
-      const card = el("div", { class: "card" }, [el("h2", { class: "section-title", text: titleText })]);
+    function auditPanel(titleText, items) {
+      const panel = el("div", { class: "panel" }, [el("h3", { class: "sec-h", text: titleText })]);
       if (!items || !items.length) {
-        card.appendChild(el("p", { class: "muted", text: u.noData }));
-        return card;
+        panel.appendChild(el("p", { class: "muted", text: u.noData }));
+        return panel;
       }
-      const tbl = el("table", {}, [
+      const tbl = el("table", { class: "data-table" }, [
         el("thead", {}, el("tr", {}, [el("th", { text: "Check" }), el("th", { text: "Status" }), el("th", { text: "Evidence" })])),
-        el("tbody", {}, items.map((it) =>
-          el("tr", {}, [
+        el("tbody", {}, items.map((it) => {
+          const ev = String(it.evidence || "");
+          const match = ev.match(/^([A-Za-z0-9_.\-/]+\.[A-Za-z0-9]{1,8})(?::L?(\d+(?:-\d+)?))?$/);
+          const evNode = match && (DATA.scan.files || []).some((f) => f.path === match[1])
+            ? fileLinePill(match[1], match[2] || "")
+            : el("span", { class: "mono muted", text: ev || "-" });
+          return el("tr", {}, [
             el("td", { text: t(it.check) }),
             el("td", {}, statusBadge(it.status)),
-            el("td", { class: "mono muted", text: it.evidence || "-" })
-          ])
-        ))
+            el("td", {}, evNode)
+          ]);
+        }))
       ]);
-      card.appendChild(el("div", { class: "table-wrap" }, tbl));
-      return card;
+      panel.appendChild(el("div", { class: "table-wrap" }, tbl));
+      return panel;
     }
 
     root.appendChild(el("div", { class: "grid-2" }, [
-      auditCard(u.secAudit, DATA.devDocs.securityAudit),
-      auditCard(u.perfAudit, DATA.devDocs.performanceAudit)
+      auditPanel(u.secAudit, DATA.devDocs.securityAudit),
+      auditPanel(u.perfAudit, DATA.devDocs.performanceAudit)
     ]));
 
     const apis = DATA.devDocs.apiEndpoints || [];
-    const apiCard = el("div", { class: "card" }, [el("h2", { class: "section-title", text: u.apis })]);
+    const apiPanel = el("div", { class: "panel" }, [el("h3", { class: "sec-h", text: u.apis })]);
     if (apis.length) {
-      const tbl = el("table", {}, [
+      const tbl = el("table", { class: "data-table" }, [
         el("thead", {}, el("tr", {}, [el("th", { text: "Method" }), el("th", { text: "Path" }), el("th", { text: "Auth" }), el("th", { text: "Summary" }), el("th", { text: "Source" })])),
         el("tbody", {}, apis.map((ep) =>
           el("tr", {}, [
@@ -1161,34 +1911,34 @@ HTML_TEMPLATE = """<!DOCTYPE html>
           ])
         ))
       ]);
-      apiCard.appendChild(el("div", { class: "table-wrap" }, tbl));
+      apiPanel.appendChild(el("div", { class: "table-wrap" }, tbl));
     } else {
-      apiCard.appendChild(el("p", { class: "muted", text: u.noData }));
+      apiPanel.appendChild(el("p", { class: "muted", text: u.noData }));
     }
-    root.appendChild(apiCard);
+    root.appendChild(apiPanel);
     return root;
   }
 
   function renderOps() {
     const u = UI[state.lang];
-    const root = el("div", { class: "stack-gap" });
+    const root = el("div", { class: "stack-lg" });
     const logSpec = DATA.devDocs.loggingAndErrors || {};
 
-    const logCard = el("div", { class: "card" }, [
-      el("h2", { class: "section-title", text: u.logging }),
-      el("div", { class: "pill-row", style: "margin-top:10px;" }, [
+    const logPanel = el("div", { class: "panel" }, [
+      el("h3", { class: "sec-h", text: u.logging }),
+      el("div", { class: "pill-row", style: "margin-bottom:12px;" }, [
         el("span", { class: "badge badge-accent", text: "Format: " + (logSpec.format || "Structured JSON") }),
         el("span", { class: "badge badge-neutral", text: "Correlation Header: " + (logSpec.correlationHeader || "X-Request-Id") })
       ]),
-      el("div", { class: "muted", style: "margin-bottom:8px;", text: "Redacted Fields ([REDACTED]):" }),
+      el("div", { class: "muted", style: "font-size:12.5px;margin-bottom:6px;", text: "Redacted Fields ([REDACTED]):" }),
       el("div", { class: "pill-row" }, (logSpec.redactedFields || []).map((f) => el("span", { class: "badge badge-high mono", text: f })))
     ]);
-    root.appendChild(logCard);
+    root.appendChild(logPanel);
 
     const errCodes = logSpec.errorCodes || [];
-    const errCard = el("div", { class: "card" }, [el("h2", { class: "section-title", text: u.errMatrix })]);
+    const errPanel = el("div", { class: "panel" }, [el("h3", { class: "sec-h", text: u.errMatrix })]);
     if (errCodes.length) {
-      const tbl = el("table", {}, [
+      const tbl = el("table", { class: "data-table" }, [
         el("thead", {}, el("tr", {}, [el("th", { text: "Code" }), el("th", { text: "HTTP" }), el("th", { text: "User Notification" }), el("th", { text: "Developer Action" })])),
         el("tbody", {}, errCodes.map((e) =>
           el("tr", {}, [
@@ -1199,16 +1949,16 @@ HTML_TEMPLATE = """<!DOCTYPE html>
           ])
         ))
       ]);
-      errCard.appendChild(el("div", { class: "table-wrap" }, tbl));
+      errPanel.appendChild(el("div", { class: "table-wrap" }, tbl));
     } else {
-      errCard.appendChild(el("p", { class: "muted", text: u.noData }));
+      errPanel.appendChild(el("p", { class: "muted", text: u.noData }));
     }
-    root.appendChild(errCard);
+    root.appendChild(errPanel);
 
     const decs = DATA.devDocs.businessDecisions || [];
-    const decCard = el("div", { class: "card" }, [el("h2", { class: "section-title", text: u.decisions })]);
+    const decPanel = el("div", { class: "panel" }, [el("h3", { class: "sec-h", text: u.decisions })]);
     if (decs.length) {
-      const tbl = el("table", {}, [
+      const tbl = el("table", { class: "data-table" }, [
         el("thead", {}, el("tr", {}, [el("th", { text: "Topic" }), el("th", { text: "Approved Decision" }), el("th", { text: "Source" })])),
         el("tbody", {}, decs.map((d) =>
           el("tr", {}, [
@@ -1218,11 +1968,11 @@ HTML_TEMPLATE = """<!DOCTYPE html>
           ])
         ))
       ]);
-      decCard.appendChild(el("div", { class: "table-wrap" }, tbl));
+      decPanel.appendChild(el("div", { class: "table-wrap" }, tbl));
     } else {
-      decCard.appendChild(el("p", { class: "muted", text: u.noData }));
+      decPanel.appendChild(el("p", { class: "muted", text: u.noData }));
     }
-    root.appendChild(decCard);
+    root.appendChild(decPanel);
 
     return root;
   }
@@ -1234,11 +1984,15 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     localStorage.setItem("devdocs_theme", state.theme);
 
     const u = UI[state.lang];
-    document.getElementById("kickerText").textContent = u.kicker;
     document.getElementById("brandName").textContent = (DATA.project && DATA.project.name) || "Project";
-    document.getElementById("brandMeta").textContent = "v" + ((DATA.project && DATA.project.version) || "1.0.0") + " • " + ((DATA.project && DATA.project.generatedAt) || "");
-    document.getElementById("langBtn").textContent = state.lang === "id" ? "Bahasa: ID" : "Lang: EN";
-    document.getElementById("themeBtn").textContent = state.theme === "dark" ? "Theme: Dark" : "Theme: Light";
+    document.getElementById("brandMeta").textContent = "v" + ((DATA.project && DATA.project.version) || "1.0.0") + " · " + ((DATA.project && DATA.project.generatedAt) || "");
+
+    const langBtn = document.getElementById("langBtn");
+    langBtn.replaceChildren(icon("globe", 13), el("span", { text: state.lang === "id" ? "ID" : "EN" }));
+    const themeBtn = document.getElementById("themeBtn");
+    themeBtn.replaceChildren(icon(state.theme === "dark" ? "moon" : "sun", 13), el("span", { text: state.theme === "dark" ? "Dark" : "Light" }));
+
+    document.getElementById("searchIconSlot").replaceChildren(icon("search", 14));
     document.getElementById("searchInput").placeholder = u.searchPlaceholder;
     document.getElementById("viewTitle").textContent = u.nav[state.tab];
     document.getElementById("viewSub").textContent = u.sub[state.tab];
@@ -1254,7 +2008,10 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         type: "button",
         class: "nav-btn" + (state.tab === tb ? " active" : ""),
         onClick: () => { state.tab = tb; render(); }
-      }, [el("span", { text: u.nav[tb] }), countBadge]));
+      }, [
+        el("span", { class: "nav-btn-left" }, [icon(tb, 15), el("span", { text: u.nav[tb] })]),
+        countBadge
+      ]));
     });
 
     const root = document.getElementById("contentRoot");
@@ -1297,10 +2054,20 @@ HTML_TEMPLATE = """<!DOCTYPE html>
 """
 
 
-def build_html(manifest: dict[str, Any], scan_report: dict[str, Any], out_path: Path) -> None:
+def build_html(
+    manifest: dict[str, Any],
+    scan_report: dict[str, Any],
+    out_path: Path,
+    project_root: Path | None = None,
+) -> None:
     project = manifest.get("project", {})
-    dev_docs = manifest.get("devDocs", {})
+    raw_dev_docs = manifest.get("devDocs", {})
+    dev_docs = enrich_dev_docs_with_snippets(raw_dev_docs, project_root)
     merged_risks = merge_risks(dev_docs.get("bugRiskRadar", []), scan_report.get("staticRisks", []))
+    files = scan_report.get("files", [])
+
+    authored, referenced = compute_focus_metadata(files, dev_docs, merged_risks)
+    focus_files = sorted(authored | referenced)
 
     payload = {
         "project": project,
@@ -1308,9 +2075,12 @@ def build_html(manifest: dict[str, Any], scan_report: dict[str, Any], out_path: 
         "scan": {
             "scannedAt": scan_report.get("scannedAt", ""),
             "summary": scan_report.get("summary", {}),
-            "files": scan_report.get("files", []),
+            "files": files,
         },
         "risks": merged_risks,
+        "authoredFiles": sorted(authored),
+        "referencedFiles": sorted(referenced),
+        "focusFiles": focus_files,
     }
 
     safe_title = html.escape(f"{project.get('name', 'Project')} — Developer Documentation", quote=True)
@@ -1321,17 +2091,31 @@ def build_html(manifest: dict[str, Any], scan_report: dict[str, Any], out_path: 
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Generate interactive bilingual XSS-safe Developer Documentation (.html).")
+    parser = argparse.ArgumentParser(
+        description="Generate anti-slop interactive bilingual XSS-safe Developer Documentation (.html)."
+    )
     parser.add_argument("--manifest", required=True, help="Path to .docs-manifest.json")
     parser.add_argument("--scan", required=True, help="Path to .scan-report.json from scan_codebase.py")
     parser.add_argument("--out", required=True, help="Output .html file path")
+    parser.add_argument(
+        "--root",
+        default=None,
+        help="Project root for read-only source snippet slicing (auto-inferred from manifest path if omitted)",
+    )
     args = parser.parse_args()
 
-    manifest = json.loads(Path(args.manifest).resolve().read_text(encoding="utf-8"))
+    manifest_path = Path(args.manifest).resolve()
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     scan_report = json.loads(Path(args.scan).resolve().read_text(encoding="utf-8"))
+
+    if args.root:
+        proj_root = Path(args.root).resolve()
+    else:
+        proj_root = manifest_path.parent.parent if manifest_path.parent.name.lower() == "docs" else manifest_path.parent
+
     out_path = Path(args.out).resolve()
-    build_html(manifest, scan_report, out_path)
-    print(f"Generated Interactive Dev Docs -> {out_path} ({out_path.stat().st_size} bytes)")
+    build_html(manifest, scan_report, out_path, project_root=proj_root)
+    print(f"Generated Interactive Dev Docs (v2.0) -> {out_path} ({out_path.stat().st_size} bytes)")
 
 
 if __name__ == "__main__":

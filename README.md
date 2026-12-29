@@ -32,9 +32,10 @@ Built for real-world consulting, software house, and enterprise workflows where 
           1) docs/brd-final.pdf    — Executive BRD PDF with Role Visibility Matrix (Shown vs Hidden)
                                      & End-to-End Annotated UI Walkthrough (Desktop + Mobile)
           2) docs/user-guide.pptx  — Clean, executive & user-friendly PowerPoint deck
-          3) docs/dev-docs.html    — Offline, XSS-safe interactive Developer Docs
-                                     (Collapsible Folder Tree, Bilingual ID/EN, Dark/Light,
-                                      Verified Line Numbers, Request Journeys, Bug & Risk Radar)
+          3) docs/dev-docs.html    — Offline, XSS-safe, Anti-AI-Slop interactive Developer Docs
+                                     (Focus Folder Tree [AI + Referenced], Code-First Explanations
+                                      [Flow Logic / Line-by-Line], Demo Login Table, Bilingual ID/EN,
+                                      Dark/Light, Request Journeys, Bug & Risk Radar)
 ```
 
 Also supports **Sync Mode** to scan an existing or updated codebase and regenerate both handover documents without starting over.
@@ -112,8 +113,9 @@ uv run --with-requirements scripts/requirements.txt python scripts/build_user_pp
   --manifest /path/to/project/docs/.docs-manifest.json \
   --out /path/to/project/docs/user-guide.pptx
 
-# 3. Generate Interactive Bilingual (ID/EN) Dark/Light Developer Docs (.html) with Folder Tree
+# 3. Generate Anti-AI-Slop Interactive Dev Docs (.html) with Code-First Explanations, Focus Tree & Demo Logins
 python scripts/build_dev_docs.py \
+  --root /path/to/project \
   --manifest /path/to/project/docs/.docs-manifest.json \
   --scan /path/to/project/docs/.scan-report.json \
   --out /path/to/project/docs/dev-docs.html
