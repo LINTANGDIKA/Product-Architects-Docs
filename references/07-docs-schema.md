@@ -172,11 +172,17 @@ Before invoking `build_user_ppt.py` and `build_dev_docs.py`, generate
   "brdVisualGuide": {
     "roleAccessMatrix": [
       {
-        "role": "Karyawan / Staff",
-        "landingPage": "/ringkasan",
-        "visibleMenus": ["Ringkasan", "Klaim saya", "Notifikasi", "Ganti password"],
-        "visibleData": "Hanya melihat dan mengelola klaim yang dibuat oleh akun sendiri.",
-        "hiddenRestricted": "Menu Persetujuan, Pembayaran, Semua klaim, Delegasi, seluruh menu Admin, dan URL klaim orang lain (server balas 404)."
+        "role": "Karyawan (Employee)",
+        "visibleMenus": ["Ringkasan", "Klaim saya (badge revisi)", "Notifikasi", "Tema & Akun"],
+        "visibleData": [
+          "Melihat statistik & daftar klaim milik akun sendiri.",
+          "Membuat draf, mengajukan klaim, unggah struk, revisi, dan batalkan klaim sendiri sebelum disetujui."
+        ],
+        "hiddenRestricted": [
+          "Menu Persetujuan, Klaim tim / Semua klaim, Pembayaran, & Delegasi",
+          "Seluruh menu Admin (Pengguna, Departemen & kategori, Batas nominal, Audit log)",
+          "Akses URL klaim milik karyawan lain (ditolak server HTTP 404)"
+        ]
       }
     ],
     "endToEndWalkthrough": [
@@ -186,9 +192,19 @@ Before invoking `build_user_ppt.py` and `build_dev_docs.py`, generate
         "actor": "Karyawan",
         "title": "Karyawan Mengajukan Klaim & Unggah Struk",
         "screenshot": "screenshots/buat-klaim.png",
-        "flowExplanation": "Penjelasan alur dari awal langkah ini hingga pemicu tahap berikutnya.",
-        "visibleForRole": "Form input, pratinjau rute approval otomatis, tombol Simpan Draf & Ajukan.",
-        "hiddenForRole": "Tombol keputusan approver, daftar klaim karyawan lain, dan menu pembayaran Finance."
+        "flowExplanation": [
+          "Isi judul, item biaya, & unggah struk (JPG/PNG/PDF maks. 5 MB, usia <= 30 hari).",
+          "Sistem otomatis menampilkan pratinjau rute approval berdasarkan total nominal.",
+          "Klik Ajukan klaim -> rute dikunci dan masuk ke antrean Atasan langsung."
+        ],
+        "visibleForRole": [
+          "Sidebar: Ringkasan, Klaim saya, Notifikasi, dan Akun",
+          "Form multi-item, unggah struk, pratinjau rute, Simpan draf & Ajukan klaim"
+        ],
+        "hiddenForRole": [
+          "Menu Persetujuan, Pembayaran, Delegasi, & seluruh menu Admin",
+          "Tombol keputusan approver & data klaim milik karyawan lain"
+        ]
       },
       {
         "stepNumber": 2,
@@ -196,9 +212,12 @@ Before invoking `build_user_ppt.py` and `build_dev_docs.py`, generate
         "actor": "Karyawan",
         "title": "Pemantauan Status & Detail di Ponsel",
         "screenshots": ["screenshots/klaim-saya-ponsel.png", "screenshots/detail-ponsel.png"],
-        "flowExplanation": "Penjelasan alur tampilan mobile untuk memantau status klaim dan mengunggah revisi.",
-        "visibleForRole": "Ringkasan status, detail item, dan aksi pemilik klaim.",
-        "hiddenForRole": "Menu approver, pembayaran, dan konfigurasi admin."
+        "flowExplanation": [
+          "Pantau daftar klaim, filter status, dan ekspor CSV/Excel sesuai hak akses.",
+          "Buka detail klaim untuk melihat Approval Rail vertikal dan bukti struk."
+        ],
+        "visibleForRole": ["Navigasi ringkas, daftar klaim pribadi, detail item & Lihat struk"],
+        "hiddenForRole": ["Menu Persetujuan, Pembayaran, Delegasi, & Admin"]
       }
     ]
   }

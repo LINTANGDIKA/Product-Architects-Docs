@@ -1,22 +1,20 @@
 #!/usr/bin/env python3
 """
-Executive BRD PDF Generator for product-architect-docs (v1.4).
+Executive BRD PDF Generator for product-architect-docs (v1.5).
 
 Converts `docs/brd-clarified.md` into a polished, shareable PDF document
 (`docs/brd-final.pdf`) with:
+- Clean application-name-only cover title (strips "BRD Terkunci:" / "BRD:" prefixes)
 - Structured BRD text & crisp tables
-- Role Visibility Matrix (what each role sees upon login vs what is hidden &
-  blocked on the server) from `manifest.brdVisualGuide.roleAccessMatrix`
-- End-to-End Visual Walkthrough (ordered step-by-step screenshots paired with
-  process flow narrative, visible UI for the actor, and hidden/restricted items)
-  from `manifest.brdVisualGuide.endToEndWalkthrough`
-- Inline Markdown images `![Caption](screenshots/...)` and automatic fallback
-  screenshot gallery for any remaining images in `docs/screenshots/`
+- Unified Role Visibility Cards ("Fitur Tampil" -> Menu & Navigasi + Cakupan Data & Aksi,
+  and "Fitur yang Tidak Tampil & Ditolak oleh Server") with scannable bullet hierarchy
+- End-to-End Visual Walkthrough supporting concise bulleted steps or narrative text
+  paired with framed desktop & 2-up mobile screenshots
+- Inline Markdown images `![Caption](screenshots/...)` and automatic fallback gallery
 
 Security guarantees:
 - Uses strictly pinned `fpdf2==2.9.0` + `pillow==13.0.0` from requirements.txt.
-- 100% offline: rejects remote URLs (http/https) and enforces strict path-containment
-  so image paths can never traverse outside the project root.
+- 100% offline: rejects remote URLs (http/https) and enforces strict path-containment.
 
 Run:
   uv run --with-requirements requirements.txt python build_brd_pdf.py \
@@ -37,9 +35,8 @@ from fpdf.enums import TableBordersLayout
 from fpdf.fonts import FontFace
 from PIL import Image
 
-# Editorial Corporate Palette (matches User Guide PPT & Dev Docs)
+# Editorial Corporate Palette
 C_DARK = (15, 23, 42)          # #0F172A
-C_DARK_SOFT = (30, 41, 59)     # #1E293B
 C_ACCENT = (13, 148, 136)      # #0D9488
 C_ACCENT_BG = (240, 253, 250)  # #F0FDFA
 C_TEXT = (30, 41, 59)          # #1E293B
@@ -49,7 +46,6 @@ C_BORDER = (203, 213, 225)     # #CBD5E1
 C_WHITE = (255, 255, 255)
 C_SHOW = (21, 128, 61)         # #15803D Green 700
 C_HIDE = (185, 28, 28)         # #B91C1C Red 700
-C_HIDE_BG = (254, 242, 242)    # #FEF2F2 Red 50
 
 ALLOWED_IMG_EXTS = {".png", ".jpg", ".jpeg"}
 
@@ -61,6 +57,10 @@ FONT_CANDIDATES = [
 ]
 
 IMG_LINE_RE = re.compile(r"^!\[([^\]]*)\]\(([^)]+)\)\s*$")
+BRD_TITLE_PREFIX_RE = re.compile(
+    r"^(?:(?:final|locked|draft)\s+)?(?:brd|business\s+requirements?\s+document)(?:\s+(?:terkunci|final|draft))?\s*[:\-–—]\s*",
+    re.IGNORECASE,
+)
 
 
 def strip_md_inline(text: str) -> str:
@@ -69,6 +69,11 @@ def strip_md_inline(text: str) -> str:
     text = re.sub(r"\*\*([^*]+)\*\*", r"\1", text)
     text = re.sub(r"__([^_]+)__", r"\1", text)
     return text.strip()
+
+
+def clean_app_title(raw_title: str) -> str:
+    cleaned = BRD_TITLE_PREFIX_RE.sub("", strip_md_inline(raw_title)).strip()
+    return cleaned or strip_md_inline(raw_title) or "Application"
 
 
 def sanitize_for_core_font(text: str) -> str:
@@ -80,6 +85,7 @@ def sanitize_for_core_font(text: str) -> str:
         "–": "-",
         "—": "-",
         "•": "-",
+        "◦": "-",
         "“": '"',
         "”": '"',
         "‘": "'",
@@ -101,6 +107,17 @@ def pick_text(val: Any, lang: str = "id") -> str:
     if isinstance(val, list):
         return ", ".join(str(x) for x in val)
     return str(val or "")
+
+
+def pick_list(val: Any, lang: str = "id") -> list[str]:
+    if isinstance(val, dict):
+        val = val.get(lang) or val.get("id") or val.get("en") or []
+    if isinstance(val, list):
+        return [str(x).strip() for x in val if str(x).strip()]
+    s = str(val or "").strip()
+    if not s:
+        return []
+    return [s]
 
 
 def resolve_safe_image(raw_ref: str, base_dir: Path, project_root: Path) -> Path | None:
@@ -186,7 +203,7 @@ class BrdPDF(FPDF):
         self.multi_cell(usable_w - 4.5, 7, self.clean(text))
         self.ln(1.5)
 
-    def draw_single_figure(self, img_path: Path, caption: str, usable_w: float = 178.0, max_h: float = 96.0) -> None:
+    def draw_single_figure(self, img_path: Path, caption: str, usable_w: float = 178.0, max_h: float = 90.0) -> None:
         dims = get_image_size(img_path)
         if not dims:
             return
@@ -226,7 +243,7 @@ class BrdPDF(FPDF):
         self.set_fill_color(*C_WHITE)
         self.ln(2.5)
 
-    def draw_portrait_pair(self, pair: list[tuple[Path, str]], usable_w: float = 178.0, max_h: float = 95.0) -> None:
+    def draw_portrait_pair(self, pair: list[tuple[Path, str]], usable_w: float = 178.0, max_h: float = 92.0) -> None:
         gap = 6.0
         col_w = (usable_w - gap) / 2.0
         pad = 2.5
@@ -276,65 +293,109 @@ class BrdPDF(FPDF):
         self.set_y(top_y + box_h + 8.5)
         self.set_fill_color(*C_WHITE)
 
-    def draw_labeled_line(self, label: str, body: str, label_color: tuple[int, int, int], x: float, w: float) -> None:
-        self.set_x(x)
-        self.set_font(self.font_family_name, "B", 8.6)
-        self.set_text_color(*label_color)
-        self.multi_cell(w, 4.4, self.clean(label))
-        self.set_x(x)
-        self.set_font(self.font_family_name, "", 8.8)
+    def draw_bullet_block(
+        self,
+        items: list[str],
+        x: float,
+        w: float,
+        bullet: str = "•",
+        font_size: float = 8.6,
+        line_h: float = 4.4,
+        numbered: bool = False,
+    ) -> None:
+        self.set_font(self.font_family_name, "", font_size)
         self.set_text_color(*C_TEXT)
-        self.multi_cell(w, 4.6, self.clean(body))
-        self.ln(1.2)
+        b_char = bullet if self.unicode_font else "-"
+        for idx, item in enumerate(items, start=1):
+            prefix = f"{idx}." if numbered else b_char
+            self.set_x(x)
+            self.multi_cell(w, line_h, self.clean(f"{prefix}  {item}"))
+            self.ln(0.4)
 
     def draw_role_visibility_card(self, item: dict[str, Any], lang: str, usable_w: float = 178.0) -> None:
         role = pick_text(item.get("role", "Role"), lang)
-        landing = pick_text(item.get("landingPage", ""), lang)
-        menus = pick_text(item.get("visibleMenus", []), lang)
-        vis_data = pick_text(item.get("visibleData", ""), lang)
-        hidden = pick_text(item.get("hiddenRestricted", ""), lang)
+        menus = pick_list(item.get("visibleMenus", []), lang)
+        vis_data = pick_list(item.get("visibleData", []), lang)
+        hidden = pick_list(item.get("hiddenRestricted", []), lang)
 
-        # Estimate height conservatively to keep card intact on a page
-        est_lines = (len(menus) + len(vis_data) + len(hidden)) / 92.0 + 6.5
-        if self.get_y() + est_lines * 4.8 + 14 > 276:
+        # Conservative height estimate so cards never split awkwardly across pages
+        est_items = len(menus) + len(vis_data) + len(hidden)
+        est_chars = sum(len(s) for s in menus + vis_data + hidden)
+        est_h = 26.0 + max(est_items, est_chars / 78.0) * 4.9
+        if self.get_y() + est_h > 276:
             self.add_page()
 
         start_y = self.get_y()
-        # Header band
+        # Clean Dark Header Band (Role name only — no distracting raw URL routes)
         self.set_fill_color(*C_DARK)
-        self.rect(16, start_y, usable_w, 8.0, style="F")
-        self.set_xy(19, start_y + 1.4)
-        self.set_font(self.font_family_name, "B", 9.5)
+        self.rect(16, start_y, usable_w, 8.2, style="F")
+        self.set_xy(19.5, start_y + 1.5)
+        self.set_font(self.font_family_name, "B", 9.8)
         self.set_text_color(*C_WHITE)
-        self.cell(80, 5.2, self.clean(role.upper()), align="L")
+        self.cell(usable_w - 7, 5.2, self.clean(role.upper()), align="L")
 
-        if landing:
-            self.set_font(self.font_family_name, "", 8.2)
-            self.set_text_color(148, 163, 184)
-            lbl = "Halaman awal: " if lang == "id" else "Landing page: "
-            self.cell(usable_w - 86, 5.2, self.clean(lbl + landing), align="R")
+        self.set_y(start_y + 10.2)
+        bx = 19.5
+        bw = usable_w - 7.0
+        sub_x = bx + 3.5
+        sub_w = bw - 3.5
+        leaf_x = bx + 7.5
+        leaf_w = bw - 7.5
 
-        self.set_y(start_y + 9.5)
-        body_x = 19.5
-        body_w = usable_w - 7.0
+        # Group 1: Unified "Fitur Tampil"
+        hdr_show = "Fitur Tampil" if lang == "id" else "Visible Features"
+        sub_menus = "Menu & Navigasi" if lang == "id" else "Menus & Navigation"
+        sub_data = "Cakupan Data & Aksi" if lang == "id" else "Data Scope & Actions"
+        hdr_hide = (
+            "Fitur yang Tidak Tampil & Ditolak oleh Server"
+            if lang == "id"
+            else "Hidden Features & Blocked by Server"
+        )
 
-        lbl_menus = "TAMPIL — Menu & Navigasi:" if lang == "id" else "VISIBLE — Menus & Navigation:"
-        lbl_data = "TAMPIL — Cakupan Data & Aksi:" if lang == "id" else "VISIBLE — Data Scope & Actions:"
-        lbl_hide = "TIDAK TAMPIL & DIBLOKIR SERVER:" if lang == "id" else "HIDDEN & BLOCKED ON SERVER:"
+        self.set_x(bx)
+        self.set_font(self.font_family_name, "B", 9.4)
+        self.set_text_color(*C_SHOW)
+        self.multi_cell(bw, 4.8, self.clean(hdr_show))
+        self.ln(0.6)
 
         if menus:
-            self.draw_labeled_line(lbl_menus, menus, C_SHOW, body_x, body_w)
-        if vis_data:
-            self.draw_labeled_line(lbl_data, vis_data, C_ACCENT, body_x, body_w)
-        if hidden:
-            self.draw_labeled_line(lbl_hide, hidden, C_HIDE, body_x, body_w)
+            self.set_x(sub_x)
+            self.set_font(self.font_family_name, "B", 8.6)
+            self.set_text_color(*C_DARK)
+            self.multi_cell(sub_w, 4.4, self.clean(f"•  {sub_menus}"))
+            self.draw_bullet_block(menus, leaf_x, leaf_w, bullet="–", font_size=8.5, line_h=4.3)
+            self.ln(0.8)
 
-        end_y = self.get_y() + 1.2
+        if vis_data:
+            self.set_x(sub_x)
+            self.set_font(self.font_family_name, "B", 8.6)
+            self.set_text_color(*C_DARK)
+            self.multi_cell(sub_w, 4.4, self.clean(f"•  {sub_data}"))
+            self.draw_bullet_block(vis_data, leaf_x, leaf_w, bullet="–", font_size=8.5, line_h=4.3)
+            self.ln(1.2)
+
+        # Subtle divider between Visible and Hidden sections
+        div_y = self.get_y()
+        self.set_draw_color(*C_BORDER)
+        self.set_line_width(0.15)
+        self.line(bx, div_y, 16 + usable_w - 3.5, div_y)
+        self.ln(2.0)
+
+        # Group 2: Hidden & Blocked by Server
+        if hidden:
+            self.set_x(bx)
+            self.set_font(self.font_family_name, "B", 9.4)
+            self.set_text_color(*C_HIDE)
+            self.multi_cell(bw, 4.8, self.clean(hdr_hide))
+            self.ln(0.6)
+            self.draw_bullet_block(hidden, sub_x, sub_w, bullet="•", font_size=8.5, line_h=4.3)
+
+        end_y = self.get_y() + 1.5
         self.set_draw_color(*C_BORDER)
         self.set_line_width(0.25)
         self.rect(16, start_y, usable_w, end_y - start_y, style="D")
         self.set_fill_color(*C_WHITE)
-        self.set_y(end_y + 3.5)
+        self.set_y(end_y + 3.8)
 
     def draw_walkthrough_step(
         self,
@@ -350,11 +411,10 @@ class BrdPDF(FPDF):
         stage = pick_text(step.get("stage", ""), lang)
         actor = pick_text(step.get("actor", ""), lang)
         title = pick_text(step.get("title", f"Step {num}"), lang)
-        flow_txt = pick_text(step.get("flowExplanation", ""), lang)
-        vis_txt = pick_text(step.get("visibleForRole", ""), lang)
-        hid_txt = pick_text(step.get("hiddenForRole", ""), lang)
+        flow_items = pick_list(step.get("flowExplanation", []), lang)
+        vis_items = pick_list(step.get("visibleForRole", []), lang)
+        hid_items = pick_list(step.get("hiddenForRole", []), lang)
 
-        # Resolve single screenshot or list of screenshots
         raw_shots: list[str] = []
         if step.get("screenshots") and isinstance(step["screenshots"], list):
             raw_shots = [str(s) for s in step["screenshots"] if s]
@@ -367,12 +427,10 @@ class BrdPDF(FPDF):
             if rp:
                 resolved_shots.append(rp)
 
-        # Ensure header + image start cleanly together (each visual step gets comfortable space)
-        needed_min = 135.0 if resolved_shots else 55.0
+        needed_min = 140.0 if resolved_shots else 55.0
         if self.get_y() + needed_min > 276:
             self.add_page()
 
-        # Step badge & title header
         top_y = self.get_y()
         badge_prefix = f"LANGKAH {num}" if lang == "id" else f"STEP {num}"
         badge_txt = f"{badge_prefix}  •  {actor.upper()}" if actor else badge_prefix
@@ -382,62 +440,101 @@ class BrdPDF(FPDF):
         self.set_fill_color(*C_ACCENT_BG)
         self.set_draw_color(*C_ACCENT)
         self.set_line_width(0.3)
-        self.rect(16, top_y, usable_w, 14.0, style="DF")
+        self.rect(16, top_y, usable_w, 13.5, style="DF")
         self.set_fill_color(*C_ACCENT)
-        self.rect(16, top_y, 3.0, 14.0, style="F")
+        self.rect(16, top_y, 3.0, 13.5, style="F")
 
-        self.set_xy(21.5, top_y + 1.5)
+        self.set_xy(21.5, top_y + 1.4)
         self.set_font(self.font_family_name, "B", 8.0)
         self.set_text_color(*C_ACCENT)
-        self.cell(usable_w - 8, 4.2, self.clean(badge_txt))
+        self.cell(usable_w - 8, 4.0, self.clean(badge_txt))
 
-        self.set_xy(21.5, top_y + 6.2)
-        self.set_font(self.font_family_name, "B", 11.0)
+        self.set_xy(21.5, top_y + 5.9)
+        self.set_font(self.font_family_name, "B", 10.8)
         self.set_text_color(*C_DARK)
-        self.cell(usable_w - 8, 6.0, self.clean(title))
+        self.cell(usable_w - 8, 5.8, self.clean(title))
 
         self.set_fill_color(*C_WHITE)
-        self.set_y(top_y + 16.0)
+        self.set_y(top_y + 15.5)
 
-        # Render screenshots (2-up if 2 portrait shots, else single framed shots)
         if len(resolved_shots) >= 2:
             pair = [(p, f"{title} — {humanize_filename(p.stem)}") for p in resolved_shots[:2]]
-            self.draw_portrait_pair(pair, usable_w, max_h=92.0)
+            self.draw_portrait_pair(pair, usable_w, max_h=88.0)
             for p in resolved_shots[:2]:
                 embedded_images.add(p)
         elif len(resolved_shots) == 1:
             p = resolved_shots[0]
-            self.draw_single_figure(p, f"Tampilan {badge_prefix}: {title}", usable_w, max_h=88.0)
+            self.draw_single_figure(p, f"Tampilan {badge_prefix}: {title}", usable_w, max_h=85.0)
             embedded_images.add(p)
 
-        # Narrative explanation card directly beneath image
+        # Narrative / Scannable Bullet Box beneath screenshot
         box_y = self.get_y()
-        self.set_y(box_y + 2.0)
+        self.set_y(box_y + 2.2)
         bx = 19.5
         bw = usable_w - 7.0
+        list_x = bx + 3.0
+        list_w = bw - 3.0
 
-        lbl_flow = "ALUR PROSES (END-TO-END):" if lang == "id" else "PROCESS FLOW (END-TO-END):"
-        lbl_show = f"YANG TAMPIL UNTUK {actor.upper()}:" if (lang == "id" and actor) else ("YANG TAMPIL DI LAYAR:" if lang == "id" else "VISIBLE ON SCREEN:")
-        lbl_hide = f"YANG TIDAK TAMPIL / DIBATASI ({actor.upper()}):" if (lang == "id" and actor) else ("YANG TIDAK TAMPIL / DIBATASI:" if lang == "id" else "HIDDEN / RESTRICTED:")
+        lbl_flow = "Alur Proses" if lang == "id" else "Process Flow"
+        lbl_show = f"Fitur Tampil ({actor})" if (lang == "id" and actor) else ("Fitur Tampil" if lang == "id" else "Visible Features")
+        lbl_hide = (
+            f"Tidak Tampil & Ditolak Server ({actor})"
+            if (lang == "id" and actor)
+            else ("Tidak Tampil & Ditolak Server" if lang == "id" else "Hidden & Blocked by Server")
+        )
 
-        if flow_txt:
-            self.draw_labeled_line(lbl_flow, flow_txt, C_DARK, bx, bw)
-        if vis_txt:
-            self.draw_labeled_line(lbl_show, vis_txt, C_SHOW, bx, bw)
-        if hid_txt:
-            self.draw_labeled_line(lbl_hide, hid_txt, C_HIDE, bx, bw)
+        if flow_items:
+            self.set_x(bx)
+            self.set_font(self.font_family_name, "B", 9.0)
+            self.set_text_color(*C_DARK)
+            self.multi_cell(bw, 4.6, self.clean(lbl_flow))
+            if len(flow_items) > 1:
+                self.draw_bullet_block(flow_items, list_x, list_w, font_size=8.6, line_h=4.4, numbered=True)
+            else:
+                self.set_x(bx)
+                self.set_font(self.font_family_name, "", 8.6)
+                self.set_text_color(*C_TEXT)
+                self.multi_cell(bw, 4.5, self.clean(flow_items[0]))
+            self.ln(1.4)
 
-        end_y = self.get_y() + 1.0
+        if vis_items:
+            self.set_x(bx)
+            self.set_font(self.font_family_name, "B", 9.0)
+            self.set_text_color(*C_SHOW)
+            self.multi_cell(bw, 4.6, self.clean(lbl_show))
+            if len(vis_items) > 1:
+                self.draw_bullet_block(vis_items, list_x, list_w, bullet="•", font_size=8.5, line_h=4.3)
+            else:
+                self.set_x(bx)
+                self.set_font(self.font_family_name, "", 8.5)
+                self.set_text_color(*C_TEXT)
+                self.multi_cell(bw, 4.4, self.clean(vis_items[0]))
+            self.ln(1.4)
+
+        if hid_items:
+            self.set_x(bx)
+            self.set_font(self.font_family_name, "B", 9.0)
+            self.set_text_color(*C_HIDE)
+            self.multi_cell(bw, 4.6, self.clean(lbl_hide))
+            if len(hid_items) > 1:
+                self.draw_bullet_block(hid_items, list_x, list_w, bullet="•", font_size=8.5, line_h=4.3)
+            else:
+                self.set_x(bx)
+                self.set_font(self.font_family_name, "", 8.5)
+                self.set_text_color(*C_TEXT)
+                self.multi_cell(bw, 4.4, self.clean(hid_items[0]))
+
+        end_y = self.get_y() + 1.5
         self.set_draw_color(*C_BORDER)
         self.set_line_width(0.25)
         self.rect(16, box_y, usable_w, end_y - box_y, style="D")
         self.set_fill_color(*C_WHITE)
-        self.set_y(end_y + 5.0)
+        self.set_y(end_y + 4.5)
 
 
 def parse_markdown_blocks(md_text: str) -> tuple[str, list[dict[str, Any]]]:
     lines = md_text.splitlines()
-    title = "Business Requirements Document"
+    title = "Application"
     blocks: list[dict[str, Any]] = []
     i = 0
 
@@ -450,7 +547,7 @@ def parse_markdown_blocks(md_text: str) -> tuple[str, list[dict[str, Any]]]:
             continue
 
         if stripped.startswith("# ") and not stripped.startswith("## "):
-            title = strip_md_inline(stripped[2:])
+            title = clean_app_title(stripped[2:])
             i += 1
             continue
 
@@ -554,7 +651,6 @@ def render_brd_pdf(
     base_dir = md_path.parent
     project_root = base_dir.parent if base_dir.name.lower() == "docs" else base_dir
 
-    # Load optional manifest for brdVisualGuide (auto-detect sibling .docs-manifest.json if omitted)
     manifest: dict[str, Any] = {}
     m_candidate = manifest_path if manifest_path else (base_dir / ".docs-manifest.json")
     if m_candidate.exists() and m_candidate.is_file():
@@ -570,7 +666,7 @@ def render_brd_pdf(
     pdf.alias_nb_pages()
     pdf.add_page()
 
-    # Cover Header Banner on Page 1
+    # Cover Header Banner on Page 1 (Application Name Only — No "BRD Terkunci:" Prefix)
     pdf.set_fill_color(*C_DARK)
     pdf.rect(0, 0, 210, 44, style="F")
     pdf.set_fill_color(*C_ACCENT)
@@ -579,12 +675,12 @@ def render_brd_pdf(
     pdf.set_xy(16, 10)
     pdf.set_font(pdf.font_family_name, "B", 9)
     pdf.set_text_color(*C_ACCENT)
-    pdf.cell(0, 5, "BUSINESS REQUIREMENTS DOCUMENT (FINAL & LOCKED)")
+    pdf.cell(0, 5, "BUSINESS REQUIREMENTS DOCUMENT")
 
     pdf.set_xy(16, 17)
-    pdf.set_font(pdf.font_family_name, "B", 18)
+    pdf.set_font(pdf.font_family_name, "B", 19)
     pdf.set_text_color(*C_WHITE)
-    pdf.multi_cell(178, 8, pdf.clean(title))
+    pdf.multi_cell(178, 8.5, pdf.clean(title))
 
     pdf.set_xy(16, 35)
     pdf.set_font(pdf.font_family_name, "", 9)
@@ -670,7 +766,7 @@ def render_brd_pdf(
             pdf.set_fill_color(*C_WHITE)
             pdf.ln(3)
 
-    # Section A: Role Visibility Matrix (What Appears vs What Is Hidden Upon Login)
+    # Section A: Role Visibility Matrix
     role_matrix = visual_guide.get("roleAccessMatrix") or []
     if role_matrix:
         pdf.add_page()
@@ -680,11 +776,11 @@ def render_brd_pdf(
             else "10. Role-Based UI Visibility & Access Matrix (Upon Login)"
         )
         sec_intro = (
-            "Bagian ini menjelaskan secara rinci menu, data, dan aksi yang tampil di layar saat masing-masing peran masuk (login), "
-            "serta bagian yang sengaja disembunyikan di antarmuka dan diblokir di sisi server (RBAC & Anti-IDOR)."
+            "Ringkasan fitur yang tampil saat masing-masing peran masuk (login) serta fitur yang "
+            "disembunyikan di antarmuka dan ditolak oleh server (RBAC & Anti-IDOR)."
             if lang == "id"
-            else "This section details the exact menus, data scope, and actions visible to each role upon login, "
-            "alongside elements hidden from the UI and strictly blocked on the server (RBAC & Anti-IDOR)."
+            else "Summary of features visible to each role upon login alongside features hidden in the UI "
+            "and rejected on the server (RBAC & Anti-IDOR)."
         )
         pdf.draw_h2(sec_title, usable_w)
         pdf.set_x(16)
@@ -696,7 +792,7 @@ def render_brd_pdf(
         for role_item in role_matrix:
             pdf.draw_role_visibility_card(role_item, lang, usable_w)
 
-    # Section B: End-to-End Application Flow Walkthrough with Annotated Screenshots
+    # Section B: End-to-End Application Flow Walkthrough
     walkthrough = visual_guide.get("endToEndWalkthrough") or []
     if walkthrough:
         pdf.add_page()
@@ -706,11 +802,11 @@ def render_brd_pdf(
             else "11. End-to-End Application Flow & Annotated Screen Guide"
         )
         wt_intro = (
-            "Panduan visual berikut menelusuri perjalanan aplikasi dari awal hingga selesai secara berurutan, "
-            "dilengkapi tangkapan layar aktual serta rincian elemen yang tampil dan yang dibatasi bagi peran pelaku."
+            "Alur penggunaan aplikasi dari awal sampai selesai berdasarkan tangkapan layar aktual, "
+            "dilengkapi poin fitur yang tampil dan yang dibatasi bagi peran pelaku."
             if lang == "id"
-            else "This visual walkthrough traces the application lifecycle from start to finish with actual screenshots, "
-            "explaining the flow, visible UI elements, and role-restricted controls at each stage."
+            else "Start-to-finish application walkthrough with actual screenshots, highlighting "
+            "the process steps, visible controls, and server-enforced restrictions."
         )
         pdf.draw_h2(wt_title, usable_w)
         pdf.set_x(16)
@@ -722,7 +818,7 @@ def render_brd_pdf(
         for idx, step in enumerate(walkthrough, start=1):
             pdf.draw_walkthrough_step(step, idx, base_dir, project_root, embedded_images, lang, usable_w)
 
-    # Fallback Appendix: any remaining unreferenced screenshots in docs/screenshots/
+    # Fallback Appendix for unreferenced screenshots
     if include_gallery:
         shots_dir = screenshots_dir if screenshots_dir else (base_dir / "screenshots")
         if shots_dir.exists() and shots_dir.is_dir():
@@ -775,7 +871,7 @@ def render_brd_pdf(
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Generate executive BRD PDF with Role Visibility Matrix and End-to-End Annotated Screenshots."
+        description="Generate executive BRD PDF with Unified Role Visibility Cards and End-to-End Visual Walkthrough."
     )
     parser.add_argument("--brd", required=True, help="Path to docs/brd-clarified.md")
     parser.add_argument("--out", required=True, help="Output PDF path (e.g., docs/brd-final.pdf)")
