@@ -154,7 +154,11 @@ Read [07-docs-schema.md](./references/07-docs-schema.md).
 4. Generate the **Final BRD PDF** (`<project_root>/docs/brd-final.pdf`) whenever
    `docs/brd-clarified.md` exists (MANDATORY for Path B / from-scratch builds
    where no initial BRD file existed; recommended for Path A as the locked
-   sign-off record):
+   sign-off record). If the application has a web UI, capture key desktop &
+   mobile screenshots into `<project_root>/docs/screenshots/` (`.png`) BEFORE
+   running `build_brd_pdf.py` — the generator automatically embeds inline
+   Markdown images AND appends any screenshots in `docs/screenshots/` as a
+   framed UI appendix (landscape full-width, mobile portrait paired 2-up):
    ```bash
    uv run --with-requirements "<skill_dir>/scripts/requirements.txt" python "<skill_dir>/scripts/build_brd_pdf.py" --brd "<project_root>/docs/brd-clarified.md" --out "<project_root>/docs/brd-final.pdf"
    ```

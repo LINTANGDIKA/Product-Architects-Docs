@@ -68,8 +68,11 @@ Once Gate 1 is cleared, save `docs/brd-clarified.md` containing:
   business logic was implemented that way.
 - As subsequent gates (Design, Tech Stack, Blueprint edge cases) are approved,
   append their final decisions to `docs/brd-clarified.md`.
-- **PDF Export (`docs/brd-final.pdf`):** Especially for **Path B (from scratch)**
-  where the user had no original BRD file (and recommended for Path A sign-off
-  too), export `docs/brd-clarified.md` to `docs/brd-final.pdf` via
-  `scripts/build_brd_pdf.py` (in Phase 7, or immediately after Gate 1 if the
-  user wants an early stakeholder sign-off PDF).
+- **PDF Export with UI Screenshots (`docs/brd-final.pdf`):** Especially for
+  **Path B (from scratch)** where the user had no original BRD file (and
+  recommended for Path A sign-off too), export `docs/brd-clarified.md` to
+  `docs/brd-final.pdf` via `scripts/build_brd_pdf.py`. To make the BRD visually
+  complete, capture key desktop & mobile UI screenshots into `docs/screenshots/`
+  (or embed specific ones inline via `![Caption](screenshots/file.png)`): the
+  script automatically frames desktop shots full-width and pairs mobile portrait
+  shots side-by-side.

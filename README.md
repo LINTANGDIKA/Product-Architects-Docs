@@ -29,7 +29,7 @@ Built for real-world consulting, software house, and enterprise workflows where 
           • Structured JSON Logging + Error Reference ID (`ERR-XXXX`) + Log Redaction
 [Phase 6] Verification Gate (Build, Test, Read-Only Codebase Scan, Risk Audit)
 [Phase 7] Auto-Generate Triple Handover Docs:
-          1) docs/brd-final.pdf    — Executive locked BRD PDF (especially for from-scratch Path B)
+          1) docs/brd-final.pdf    — Executive locked BRD PDF with framed desktop & mobile UI screenshots
           2) docs/user-guide.pptx  — Clean, executive & user-friendly PowerPoint deck
           3) docs/dev-docs.html    — Offline, XSS-safe interactive Developer Docs
                                      (Collapsible Folder Tree, Bilingual ID/EN, Dark/Light,
@@ -146,7 +146,7 @@ product-architect-docs/
 └── scripts/
     ├── requirements.txt             # Pinned, pip-audit-verified dependencies (0 CVEs)
     ├── scan_codebase.py             # 100% read-only scanner (PHP/TS/JS/Py/Go/SQL) + risk radar
-    ├── build_brd_pdf.py             # Executive BRD PDF (.pdf) generator from brd-clarified.md
+    ├── build_brd_pdf.py             # Executive BRD PDF (.pdf) generator with UI screenshots appendix
     ├── build_user_ppt.py            # User Guide PowerPoint (.pptx) generator
     └── build_dev_docs.py            # Offline, XSS-safe Dev Docs (.html) with Folder Tree
 ```
