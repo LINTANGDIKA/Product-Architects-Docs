@@ -256,7 +256,7 @@ def enrich_dev_docs_with_snippets(dev_docs: dict[str, Any], project_root: Path |
     return enriched
 
 
-HTML_TEMPLATE = """<!DOCTYPE html>
+HTML_TEMPLATE = r"""<!DOCTYPE html>
 <html lang="id" data-theme="dark">
 <head>
 <meta charset="UTF-8">
