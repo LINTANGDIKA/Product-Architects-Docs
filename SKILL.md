@@ -162,9 +162,11 @@ Read [07-docs-schema.md](./references/07-docs-schema.md).
    - Verification results (Security Audit, Performance Audit, Bug & Risk Radar,
      Interactive Request Journeys, Logging/Error Reference).
    - Full bilingual content (`id` = Bahasa Indonesia, `en` = English).
-3. Generate the **User Guide PowerPoint** (`<project_root>/docs/user-guide.pptx`):
+3. Generate the **User Guide PowerPoint** (`<project_root>/docs/user-guide.pptx`,
+   Swiss Editorial anti-slop deck with real screenshots, role boundaries,
+   governance & release scope for both end-users and executive stakeholders):
    ```bash
-   uv run --with-requirements "<skill_dir>/scripts/requirements.txt" python "<skill_dir>/scripts/build_user_ppt.py" --manifest "<project_root>/docs/.docs-manifest.json" --out "<project_root>/docs/user-guide.pptx"
+   uv run --with-requirements "<skill_dir>/scripts/requirements.txt" python "<skill_dir>/scripts/build_user_ppt.py" --root "<project_root>" --manifest "<project_root>/docs/.docs-manifest.json" --out "<project_root>/docs/user-guide.pptx"
    ```
 4. Generate the **Interactive Developer Docs** (`<project_root>/docs/dev-docs.html`,
    anti-AI-slop editorial UI, Focus Folder Tree, real code snippets BEFORE

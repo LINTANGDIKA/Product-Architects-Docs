@@ -46,25 +46,35 @@ Before invoking `build_user_ppt.py` and `build_dev_docs.py`, generate
     "language": "id",
     "subtitle": "Panduan Pengguna & Dokumentasi Aplikasi",
     "audience": "Business Users, Operations & Stakeholders",
+    "heroScreenshot": "screenshots/ringkasan.png",
     "overview": [
       "Ringkasan masalah yang diselesaikan aplikasi",
       "Manfaat utama bagi pengguna",
       "Target pengguna / role yang didukung"
     ],
     "roles": [
-      { "name": "Admin", "permissions": "Kelola pengguna, master data, dan laporan" },
-      { "name": "Staff", "permissions": "Input dan pantau status pengajuan" }
+      { "name": "Admin", "permissions": "Kelola pengguna, master data, dan laporan", "boundary": "Tidak dapat membuka detail transaksi operasional / approve" },
+      { "name": "Staff", "permissions": "Input dan pantau status pengajuan", "boundary": "Hanya melihat data sendiri; akses data orang lain ditolak server" }
     ],
     "features": [
       {
         "title": "Nama Fitur",
         "summary": "Penjelasan singkat manfaat fitur untuk user non-teknis",
+        "screenshot": "screenshots/buat-klaim.png",
         "steps": ["Langkah 1...", "Langkah 2...", "Langkah 3..."]
       }
     ],
     "userJourney": [
       { "step": "1. Login", "detail": "Masuk menggunakan akun terdaftar" },
       { "step": "2. Buat Pengajuan", "detail": "Isi formulir & unggah dokumen" }
+    ],
+    "governance": [
+      "Anti self-approval & pemisahan tugas (penyetuju berbeda dari pembayar)",
+      "Audit log permanen tidak bisa diubah atau dihapus dari aplikasi"
+    ],
+    "scopeAndBoundaries": [
+      "Cakupan v1: alur inti, audit log, dan ekspor laporan",
+      "Di luar cakupan v1: integrasi ERP/bank otomatis & notifikasi email"
     ],
     "troubleshooting": [
       {

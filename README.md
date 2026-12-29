@@ -28,10 +28,11 @@ Built for real-world consulting, software house, and enterprise workflows where 
           • Performance Guard (Fast Load/GET & Safe Post/POST)
           • Structured JSON Logging + Error Reference ID (`ERR-XXXX`) + Log Redaction
 [Phase 6] Verification Gate (Build, Test, Read-Only Codebase Scan, Risk Audit)
-[Phase 7] Auto-Generate Triple Handover Docs:
-          1) docs/brd-final.pdf    — Executive BRD PDF with Role Visibility Matrix (Shown vs Hidden)
-                                     & End-to-End Annotated UI Walkthrough (Desktop + Mobile)
-          2) docs/user-guide.pptx  — Clean, executive & user-friendly PowerPoint deck
+[Phase 7] Auto-Generate Triple Handover Docs (Unified Swiss Editorial Anti-AI-Slop Design):
+          1) docs/brd-final.pdf    — Swiss Editorial BRD PDF with Unified Role Visibility Matrix
+                                     (Shown vs Server-Blocked) & End-to-End Annotated Screenshots
+          2) docs/user-guide.pptx  — Executive Anti-Slop PowerPoint Deck with Real Screenshots,
+                                     Role Boundaries, Mobile Showcase, Governance & Release Scope
           3) docs/dev-docs.html    — Offline, XSS-safe, Anti-AI-Slop interactive Developer Docs
                                      (Focus Folder Tree [AI + Referenced], Code-First Explanations
                                       [Flow Logic / Line-by-Line], Demo Login Table, Bilingual ID/EN,
