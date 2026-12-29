@@ -154,13 +154,18 @@ Read [07-docs-schema.md](./references/07-docs-schema.md).
 4. Generate the **Final BRD PDF** (`<project_root>/docs/brd-final.pdf`) whenever
    `docs/brd-clarified.md` exists (MANDATORY for Path B / from-scratch builds
    where no initial BRD file existed; recommended for Path A as the locked
-   sign-off record). If the application has a web UI, capture key desktop &
-   mobile screenshots into `<project_root>/docs/screenshots/` (`.png`) BEFORE
-   running `build_brd_pdf.py` — the generator automatically embeds inline
-   Markdown images AND appends any screenshots in `docs/screenshots/` as a
-   framed UI appendix (landscape full-width, mobile portrait paired 2-up):
+   sign-off record). If the application has a web UI:
+   - Capture key desktop & mobile screenshots into `<project_root>/docs/screenshots/` (`.png`).
+   - Populate `brdVisualGuide` inside `<project_root>/docs/.docs-manifest.json`
+     (per [07-docs-schema.md](./references/07-docs-schema.md)) with:
+     (a) `roleAccessMatrix`: for EVERY role, what menus/data appear upon login
+         AND what is hidden/blocked on the server;
+     (b) `endToEndWalkthrough`: ordered start-to-finish flow steps pairing each
+         screenshot with process explanation, visible UI for the actor, and
+         hidden/restricted items.
+   - Run `build_brd_pdf.py` passing `--manifest`:
    ```bash
-   uv run --with-requirements "<skill_dir>/scripts/requirements.txt" python "<skill_dir>/scripts/build_brd_pdf.py" --brd "<project_root>/docs/brd-clarified.md" --out "<project_root>/docs/brd-final.pdf"
+   uv run --with-requirements "<skill_dir>/scripts/requirements.txt" python "<skill_dir>/scripts/build_brd_pdf.py" --brd "<project_root>/docs/brd-clarified.md" --manifest "<project_root>/docs/.docs-manifest.json" --out "<project_root>/docs/brd-final.pdf"
    ```
 5. Verify all generated output files exist, are non-empty, and report clickable
    links to the user along with a concise summary of open risks/watch-items.

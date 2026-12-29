@@ -29,7 +29,8 @@ Built for real-world consulting, software house, and enterprise workflows where 
           • Structured JSON Logging + Error Reference ID (`ERR-XXXX`) + Log Redaction
 [Phase 6] Verification Gate (Build, Test, Read-Only Codebase Scan, Risk Audit)
 [Phase 7] Auto-Generate Triple Handover Docs:
-          1) docs/brd-final.pdf    — Executive locked BRD PDF with framed desktop & mobile UI screenshots
+          1) docs/brd-final.pdf    — Executive BRD PDF with Role Visibility Matrix (Shown vs Hidden)
+                                     & End-to-End Annotated UI Walkthrough (Desktop + Mobile)
           2) docs/user-guide.pptx  — Clean, executive & user-friendly PowerPoint deck
           3) docs/dev-docs.html    — Offline, XSS-safe interactive Developer Docs
                                      (Collapsible Folder Tree, Bilingual ID/EN, Dark/Light,
@@ -117,9 +118,10 @@ python scripts/build_dev_docs.py \
   --scan /path/to/project/docs/.scan-report.json \
   --out /path/to/project/docs/dev-docs.html
 
-# 4. Generate Executive Locked BRD PDF (.pdf) from docs/brd-clarified.md
+# 4. Generate Executive Locked BRD PDF (.pdf) with Role Visibility & End-to-End Visual Walkthrough
 uv run --with-requirements scripts/requirements.txt python scripts/build_brd_pdf.py \
   --brd /path/to/project/docs/brd-clarified.md \
+  --manifest /path/to/project/docs/.docs-manifest.json \
   --out /path/to/project/docs/brd-final.pdf
 ```
 

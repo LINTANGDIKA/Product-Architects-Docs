@@ -1,30 +1,33 @@
 #!/usr/bin/env python3
 """
-Executive BRD PDF Generator for product-architect-docs (v1.3).
+Executive BRD PDF Generator for product-architect-docs (v1.4).
 
 Converts `docs/brd-clarified.md` into a polished, shareable PDF document
-(`docs/brd-final.pdf`) — including embedded application UI screenshots!
-
-Supports:
-- Inline Markdown images: `![Caption](screenshots/dashboard.png)`
-- Automatic screenshot appendix from `docs/screenshots/` (or `--screenshots <dir>`),
-  with smart layout: desktop/landscape shots render full-width with crisp framing,
-  and mobile/portrait shots pair neatly side-by-side (2 per row).
+(`docs/brd-final.pdf`) with:
+- Structured BRD text & crisp tables
+- Role Visibility Matrix (what each role sees upon login vs what is hidden &
+  blocked on the server) from `manifest.brdVisualGuide.roleAccessMatrix`
+- End-to-End Visual Walkthrough (ordered step-by-step screenshots paired with
+  process flow narrative, visible UI for the actor, and hidden/restricted items)
+  from `manifest.brdVisualGuide.endToEndWalkthrough`
+- Inline Markdown images `![Caption](screenshots/...)` and automatic fallback
+  screenshot gallery for any remaining images in `docs/screenshots/`
 
 Security guarantees:
 - Uses strictly pinned `fpdf2==2.9.0` + `pillow==13.0.0` from requirements.txt.
 - 100% offline: rejects remote URLs (http/https) and enforces strict path-containment
-  so markdown image paths can never traverse outside the project root.
+  so image paths can never traverse outside the project root.
 
 Run:
   uv run --with-requirements requirements.txt python build_brd_pdf.py \
-      --brd docs/brd-clarified.md --out docs/brd-final.pdf
+      --brd docs/brd-clarified.md --manifest docs/.docs-manifest.json --out docs/brd-final.pdf
 """
 
 from __future__ import annotations
 
 import argparse
 import datetime
+import json
 import re
 from pathlib import Path
 from typing import Any
@@ -35,13 +38,18 @@ from fpdf.fonts import FontFace
 from PIL import Image
 
 # Editorial Corporate Palette (matches User Guide PPT & Dev Docs)
-C_DARK = (15, 23, 42)         # #0F172A
-C_ACCENT = (13, 148, 136)     # #0D9488
-C_TEXT = (30, 41, 59)         # #1E293B
-C_MUTED = (100, 116, 139)     # #64748B
-C_ROW_ALT = (241, 245, 249)   # #F1F5F9
-C_BORDER = (203, 213, 225)    # #CBD5E1
+C_DARK = (15, 23, 42)          # #0F172A
+C_DARK_SOFT = (30, 41, 59)     # #1E293B
+C_ACCENT = (13, 148, 136)      # #0D9488
+C_ACCENT_BG = (240, 253, 250)  # #F0FDFA
+C_TEXT = (30, 41, 59)          # #1E293B
+C_MUTED = (100, 116, 139)      # #64748B
+C_ROW_ALT = (241, 245, 249)    # #F1F5F9
+C_BORDER = (203, 213, 225)     # #CBD5E1
 C_WHITE = (255, 255, 255)
+C_SHOW = (21, 128, 61)         # #15803D Green 700
+C_HIDE = (185, 28, 28)         # #B91C1C Red 700
+C_HIDE_BG = (254, 242, 242)    # #FEF2F2 Red 50
 
 ALLOWED_IMG_EXTS = {".png", ".jpg", ".jpeg"}
 
@@ -56,7 +64,6 @@ IMG_LINE_RE = re.compile(r"^!\[([^\]]*)\]\(([^)]+)\)\s*$")
 
 
 def strip_md_inline(text: str) -> str:
-    """Remove simple inline markdown formatting (**bold**, `code`, [label](url))."""
     text = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", text)
     text = re.sub(r"`([^`]+)`", r"\1", text)
     text = re.sub(r"\*\*([^*]+)\*\*", r"\1", text)
@@ -65,7 +72,6 @@ def strip_md_inline(text: str) -> str:
 
 
 def sanitize_for_core_font(text: str) -> str:
-    """Fallback replacement when only built-in Helvetica is available."""
     replacements = {
         "→": "->",
         "←": "<-",
@@ -89,19 +95,29 @@ def humanize_filename(stem: str) -> str:
     return " ".join(w.capitalize() for w in words if w) or "Application Screenshot"
 
 
+def pick_text(val: Any, lang: str = "id") -> str:
+    if isinstance(val, dict):
+        return str(val.get(lang) or val.get("id") or val.get("en") or "")
+    if isinstance(val, list):
+        return ", ".join(str(x) for x in val)
+    return str(val or "")
+
+
 def resolve_safe_image(raw_ref: str, base_dir: Path, project_root: Path) -> Path | None:
     """Resolve a local image path safely, blocking remote URLs and path traversal."""
-    ref = raw_ref.strip().strip('"').strip("'")
+    ref = str(raw_ref or "").strip().strip('"').strip("'")
     if not ref or re.match(r"^[a-zA-Z]+://", ref):
         return None
-    candidate = (base_dir / ref).resolve()
-    if candidate.suffix.lower() not in ALLOWED_IMG_EXTS or not candidate.is_file():
-        return None
-    try:
-        candidate.relative_to(project_root.resolve())
-    except ValueError:
-        return None
-    return candidate
+    for anchor in (base_dir, project_root):
+        candidate = (anchor / ref).resolve()
+        if candidate.suffix.lower() not in ALLOWED_IMG_EXTS or not candidate.is_file():
+            continue
+        try:
+            candidate.relative_to(project_root.resolve())
+            return candidate
+        except ValueError:
+            continue
+    return None
 
 
 def get_image_size(path: Path) -> tuple[int, int] | None:
@@ -170,14 +186,13 @@ class BrdPDF(FPDF):
         self.multi_cell(usable_w - 4.5, 7, self.clean(text))
         self.ln(1.5)
 
-    def draw_single_figure(self, img_path: Path, caption: str, usable_w: float = 178.0, max_h: float = 102.0) -> None:
+    def draw_single_figure(self, img_path: Path, caption: str, usable_w: float = 178.0, max_h: float = 96.0) -> None:
         dims = get_image_size(img_path)
         if not dims:
             return
         px_w, px_h = dims
         aspect = px_w / px_h
 
-        # Compute fit dimensions inside card
         pad = 2.5
         inner_max_w = usable_w - pad * 2
         draw_w = inner_max_w
@@ -186,7 +201,7 @@ class BrdPDF(FPDF):
             draw_h = max_h
             draw_w = draw_h * aspect
 
-        total_block_h = draw_h + pad * 2 + 9.0
+        total_block_h = draw_h + pad * 2 + 8.5
         if self.get_y() + total_block_h > 276:
             self.add_page()
 
@@ -204,14 +219,14 @@ class BrdPDF(FPDF):
         self.set_draw_color(*C_BORDER)
         self.rect(img_x, img_y, draw_w, draw_h, style="D")
 
-        self.set_xy(box_x, box_y + box_h + 1.5)
-        self.set_font(self.font_family_name, "B", 8.5)
+        self.set_xy(box_x, box_y + box_h + 1.2)
+        self.set_font(self.font_family_name, "B", 8.3)
         self.set_text_color(*C_MUTED)
-        self.multi_cell(usable_w, 4.5, self.clean(caption), align="C")
+        self.multi_cell(usable_w, 4.3, self.clean(caption), align="C")
         self.set_fill_color(*C_WHITE)
-        self.ln(3.5)
+        self.ln(2.5)
 
-    def draw_portrait_pair(self, pair: list[tuple[Path, str]], usable_w: float = 178.0, max_h: float = 112.0) -> None:
+    def draw_portrait_pair(self, pair: list[tuple[Path, str]], usable_w: float = 178.0, max_h: float = 95.0) -> None:
         gap = 6.0
         col_w = (usable_w - gap) / 2.0
         pad = 2.5
@@ -236,7 +251,7 @@ class BrdPDF(FPDF):
             return
 
         box_h = max_draw_h + pad * 2
-        total_block_h = box_h + 10.0
+        total_block_h = box_h + 9.0
         if self.get_y() + total_block_h > 276:
             self.add_page()
 
@@ -253,13 +268,171 @@ class BrdPDF(FPDF):
             self.image(str(img_path), x=ix, y=iy, w=dw, h=dh)
             self.rect(ix, iy, dw, dh, style="D")
 
-            self.set_xy(bx, top_y + box_h + 1.5)
-            self.set_font(self.font_family_name, "B", 8.5)
+            self.set_xy(bx, top_y + box_h + 1.2)
+            self.set_font(self.font_family_name, "B", 8.2)
             self.set_text_color(*C_MUTED)
-            self.multi_cell(col_w, 4.5, self.clean(caption), align="C")
+            self.multi_cell(col_w, 4.2, self.clean(caption), align="C")
 
-        self.set_y(top_y + box_h + 9.5)
+        self.set_y(top_y + box_h + 8.5)
         self.set_fill_color(*C_WHITE)
+
+    def draw_labeled_line(self, label: str, body: str, label_color: tuple[int, int, int], x: float, w: float) -> None:
+        self.set_x(x)
+        self.set_font(self.font_family_name, "B", 8.6)
+        self.set_text_color(*label_color)
+        self.multi_cell(w, 4.4, self.clean(label))
+        self.set_x(x)
+        self.set_font(self.font_family_name, "", 8.8)
+        self.set_text_color(*C_TEXT)
+        self.multi_cell(w, 4.6, self.clean(body))
+        self.ln(1.2)
+
+    def draw_role_visibility_card(self, item: dict[str, Any], lang: str, usable_w: float = 178.0) -> None:
+        role = pick_text(item.get("role", "Role"), lang)
+        landing = pick_text(item.get("landingPage", ""), lang)
+        menus = pick_text(item.get("visibleMenus", []), lang)
+        vis_data = pick_text(item.get("visibleData", ""), lang)
+        hidden = pick_text(item.get("hiddenRestricted", ""), lang)
+
+        # Estimate height conservatively to keep card intact on a page
+        est_lines = (len(menus) + len(vis_data) + len(hidden)) / 92.0 + 6.5
+        if self.get_y() + est_lines * 4.8 + 14 > 276:
+            self.add_page()
+
+        start_y = self.get_y()
+        # Header band
+        self.set_fill_color(*C_DARK)
+        self.rect(16, start_y, usable_w, 8.0, style="F")
+        self.set_xy(19, start_y + 1.4)
+        self.set_font(self.font_family_name, "B", 9.5)
+        self.set_text_color(*C_WHITE)
+        self.cell(80, 5.2, self.clean(role.upper()), align="L")
+
+        if landing:
+            self.set_font(self.font_family_name, "", 8.2)
+            self.set_text_color(148, 163, 184)
+            lbl = "Halaman awal: " if lang == "id" else "Landing page: "
+            self.cell(usable_w - 86, 5.2, self.clean(lbl + landing), align="R")
+
+        self.set_y(start_y + 9.5)
+        body_x = 19.5
+        body_w = usable_w - 7.0
+
+        lbl_menus = "TAMPIL — Menu & Navigasi:" if lang == "id" else "VISIBLE — Menus & Navigation:"
+        lbl_data = "TAMPIL — Cakupan Data & Aksi:" if lang == "id" else "VISIBLE — Data Scope & Actions:"
+        lbl_hide = "TIDAK TAMPIL & DIBLOKIR SERVER:" if lang == "id" else "HIDDEN & BLOCKED ON SERVER:"
+
+        if menus:
+            self.draw_labeled_line(lbl_menus, menus, C_SHOW, body_x, body_w)
+        if vis_data:
+            self.draw_labeled_line(lbl_data, vis_data, C_ACCENT, body_x, body_w)
+        if hidden:
+            self.draw_labeled_line(lbl_hide, hidden, C_HIDE, body_x, body_w)
+
+        end_y = self.get_y() + 1.2
+        self.set_draw_color(*C_BORDER)
+        self.set_line_width(0.25)
+        self.rect(16, start_y, usable_w, end_y - start_y, style="D")
+        self.set_fill_color(*C_WHITE)
+        self.set_y(end_y + 3.5)
+
+    def draw_walkthrough_step(
+        self,
+        step: dict[str, Any],
+        step_idx: int,
+        base_dir: Path,
+        project_root: Path,
+        embedded_images: set[Path],
+        lang: str,
+        usable_w: float = 178.0,
+    ) -> None:
+        num = step.get("stepNumber", step_idx)
+        stage = pick_text(step.get("stage", ""), lang)
+        actor = pick_text(step.get("actor", ""), lang)
+        title = pick_text(step.get("title", f"Step {num}"), lang)
+        flow_txt = pick_text(step.get("flowExplanation", ""), lang)
+        vis_txt = pick_text(step.get("visibleForRole", ""), lang)
+        hid_txt = pick_text(step.get("hiddenForRole", ""), lang)
+
+        # Resolve single screenshot or list of screenshots
+        raw_shots: list[str] = []
+        if step.get("screenshots") and isinstance(step["screenshots"], list):
+            raw_shots = [str(s) for s in step["screenshots"] if s]
+        elif step.get("screenshot"):
+            raw_shots = [str(step["screenshot"])]
+
+        resolved_shots: list[Path] = []
+        for rs in raw_shots:
+            rp = resolve_safe_image(rs, base_dir, project_root)
+            if rp:
+                resolved_shots.append(rp)
+
+        # Ensure header + image start cleanly together (each visual step gets comfortable space)
+        needed_min = 135.0 if resolved_shots else 55.0
+        if self.get_y() + needed_min > 276:
+            self.add_page()
+
+        # Step badge & title header
+        top_y = self.get_y()
+        badge_prefix = f"LANGKAH {num}" if lang == "id" else f"STEP {num}"
+        badge_txt = f"{badge_prefix}  •  {actor.upper()}" if actor else badge_prefix
+        if stage:
+            badge_txt += f"  •  {stage.upper()}"
+
+        self.set_fill_color(*C_ACCENT_BG)
+        self.set_draw_color(*C_ACCENT)
+        self.set_line_width(0.3)
+        self.rect(16, top_y, usable_w, 14.0, style="DF")
+        self.set_fill_color(*C_ACCENT)
+        self.rect(16, top_y, 3.0, 14.0, style="F")
+
+        self.set_xy(21.5, top_y + 1.5)
+        self.set_font(self.font_family_name, "B", 8.0)
+        self.set_text_color(*C_ACCENT)
+        self.cell(usable_w - 8, 4.2, self.clean(badge_txt))
+
+        self.set_xy(21.5, top_y + 6.2)
+        self.set_font(self.font_family_name, "B", 11.0)
+        self.set_text_color(*C_DARK)
+        self.cell(usable_w - 8, 6.0, self.clean(title))
+
+        self.set_fill_color(*C_WHITE)
+        self.set_y(top_y + 16.0)
+
+        # Render screenshots (2-up if 2 portrait shots, else single framed shots)
+        if len(resolved_shots) >= 2:
+            pair = [(p, f"{title} — {humanize_filename(p.stem)}") for p in resolved_shots[:2]]
+            self.draw_portrait_pair(pair, usable_w, max_h=92.0)
+            for p in resolved_shots[:2]:
+                embedded_images.add(p)
+        elif len(resolved_shots) == 1:
+            p = resolved_shots[0]
+            self.draw_single_figure(p, f"Tampilan {badge_prefix}: {title}", usable_w, max_h=88.0)
+            embedded_images.add(p)
+
+        # Narrative explanation card directly beneath image
+        box_y = self.get_y()
+        self.set_y(box_y + 2.0)
+        bx = 19.5
+        bw = usable_w - 7.0
+
+        lbl_flow = "ALUR PROSES (END-TO-END):" if lang == "id" else "PROCESS FLOW (END-TO-END):"
+        lbl_show = f"YANG TAMPIL UNTUK {actor.upper()}:" if (lang == "id" and actor) else ("YANG TAMPIL DI LAYAR:" if lang == "id" else "VISIBLE ON SCREEN:")
+        lbl_hide = f"YANG TIDAK TAMPIL / DIBATASI ({actor.upper()}):" if (lang == "id" and actor) else ("YANG TIDAK TAMPIL / DIBATASI:" if lang == "id" else "HIDDEN / RESTRICTED:")
+
+        if flow_txt:
+            self.draw_labeled_line(lbl_flow, flow_txt, C_DARK, bx, bw)
+        if vis_txt:
+            self.draw_labeled_line(lbl_show, vis_txt, C_SHOW, bx, bw)
+        if hid_txt:
+            self.draw_labeled_line(lbl_hide, hid_txt, C_HIDE, bx, bw)
+
+        end_y = self.get_y() + 1.0
+        self.set_draw_color(*C_BORDER)
+        self.set_line_width(0.25)
+        self.rect(16, box_y, usable_w, end_y - box_y, style="D")
+        self.set_fill_color(*C_WHITE)
+        self.set_y(end_y + 5.0)
 
 
 def parse_markdown_blocks(md_text: str) -> tuple[str, list[dict[str, Any]]]:
@@ -276,32 +449,27 @@ def parse_markdown_blocks(md_text: str) -> tuple[str, list[dict[str, Any]]]:
             i += 1
             continue
 
-        # H1
         if stripped.startswith("# ") and not stripped.startswith("## "):
             title = strip_md_inline(stripped[2:])
             i += 1
             continue
 
-        # H2
         if stripped.startswith("## "):
             blocks.append({"type": "h2", "text": stripped[3:].strip()})
             i += 1
             continue
 
-        # H3
         if stripped.startswith("### "):
             blocks.append({"type": "h3", "text": stripped[4:].strip()})
             i += 1
             continue
 
-        # Standalone Markdown image ![Caption](path)
         m_img = IMG_LINE_RE.match(stripped)
         if m_img:
             blocks.append({"type": "image", "alt": m_img.group(1).strip(), "src": m_img.group(2).strip()})
             i += 1
             continue
 
-        # Markdown Table
         if stripped.startswith("|") and i + 1 < len(lines) and re.match(r"^\|[\s:\-|]+\|$", lines[i + 1].strip()):
             headers = [c.strip() for c in stripped.strip("|").split("|")]
             i += 2
@@ -315,7 +483,6 @@ def parse_markdown_blocks(md_text: str) -> tuple[str, list[dict[str, Any]]]:
             blocks.append({"type": "table", "headers": headers, "rows": rows})
             continue
 
-        # Bullet list
         if re.match(r"^[-*]\s+", stripped):
             items: list[str] = []
             while i < len(lines) and re.match(r"^[-*]\s+", lines[i].strip()):
@@ -324,7 +491,6 @@ def parse_markdown_blocks(md_text: str) -> tuple[str, list[dict[str, Any]]]:
             blocks.append({"type": "list", "items": items})
             continue
 
-        # Paragraph
         para_lines = [stripped]
         i += 1
         while (
@@ -379,6 +545,7 @@ def compute_col_widths(headers: list[str], rows: list[list[str]], total_w: float
 def render_brd_pdf(
     md_path: Path,
     out_path: Path,
+    manifest_path: Path | None = None,
     screenshots_dir: Path | None = None,
     include_gallery: bool = True,
 ) -> tuple[int, int]:
@@ -386,6 +553,18 @@ def render_brd_pdf(
     title, blocks = parse_markdown_blocks(md_text)
     base_dir = md_path.parent
     project_root = base_dir.parent if base_dir.name.lower() == "docs" else base_dir
+
+    # Load optional manifest for brdVisualGuide (auto-detect sibling .docs-manifest.json if omitted)
+    manifest: dict[str, Any] = {}
+    m_candidate = manifest_path if manifest_path else (base_dir / ".docs-manifest.json")
+    if m_candidate.exists() and m_candidate.is_file():
+        try:
+            manifest = json.loads(m_candidate.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            manifest = {}
+
+    lang = str(manifest.get("userPpt", {}).get("language") or "id")
+    visual_guide = manifest.get("brdVisualGuide") or {}
 
     pdf = BrdPDF(doc_title=title)
     pdf.alias_nb_pages()
@@ -491,7 +670,59 @@ def render_brd_pdf(
             pdf.set_fill_color(*C_WHITE)
             pdf.ln(3)
 
-    # Automatic Screenshots Appendix (for any screenshots not already embedded inline)
+    # Section A: Role Visibility Matrix (What Appears vs What Is Hidden Upon Login)
+    role_matrix = visual_guide.get("roleAccessMatrix") or []
+    if role_matrix:
+        pdf.add_page()
+        sec_title = (
+            "10. Matriks Tampilan & Hak Akses per Peran (Saat Login)"
+            if lang == "id"
+            else "10. Role-Based UI Visibility & Access Matrix (Upon Login)"
+        )
+        sec_intro = (
+            "Bagian ini menjelaskan secara rinci menu, data, dan aksi yang tampil di layar saat masing-masing peran masuk (login), "
+            "serta bagian yang sengaja disembunyikan di antarmuka dan diblokir di sisi server (RBAC & Anti-IDOR)."
+            if lang == "id"
+            else "This section details the exact menus, data scope, and actions visible to each role upon login, "
+            "alongside elements hidden from the UI and strictly blocked on the server (RBAC & Anti-IDOR)."
+        )
+        pdf.draw_h2(sec_title, usable_w)
+        pdf.set_x(16)
+        pdf.set_font(pdf.font_family_name, "", 9.2)
+        pdf.set_text_color(*C_MUTED)
+        pdf.multi_cell(usable_w, 5.0, pdf.clean(sec_intro))
+        pdf.ln(3.5)
+
+        for role_item in role_matrix:
+            pdf.draw_role_visibility_card(role_item, lang, usable_w)
+
+    # Section B: End-to-End Application Flow Walkthrough with Annotated Screenshots
+    walkthrough = visual_guide.get("endToEndWalkthrough") or []
+    if walkthrough:
+        pdf.add_page()
+        wt_title = (
+            "11. Alur Aplikasi End-to-End & Penjelasan Tampilan Layar"
+            if lang == "id"
+            else "11. End-to-End Application Flow & Annotated Screen Guide"
+        )
+        wt_intro = (
+            "Panduan visual berikut menelusuri perjalanan aplikasi dari awal hingga selesai secara berurutan, "
+            "dilengkapi tangkapan layar aktual serta rincian elemen yang tampil dan yang dibatasi bagi peran pelaku."
+            if lang == "id"
+            else "This visual walkthrough traces the application lifecycle from start to finish with actual screenshots, "
+            "explaining the flow, visible UI elements, and role-restricted controls at each stage."
+        )
+        pdf.draw_h2(wt_title, usable_w)
+        pdf.set_x(16)
+        pdf.set_font(pdf.font_family_name, "", 9.2)
+        pdf.set_text_color(*C_MUTED)
+        pdf.multi_cell(usable_w, 5.0, pdf.clean(wt_intro))
+        pdf.ln(3.5)
+
+        for idx, step in enumerate(walkthrough, start=1):
+            pdf.draw_walkthrough_step(step, idx, base_dir, project_root, embedded_images, lang, usable_w)
+
+    # Fallback Appendix: any remaining unreferenced screenshots in docs/screenshots/
     if include_gallery:
         shots_dir = screenshots_dir if screenshots_dir else (base_dir / "screenshots")
         if shots_dir.exists() and shots_dir.is_dir():
@@ -500,7 +731,6 @@ def render_brd_pdf(
                 for p in shots_dir.iterdir()
                 if p.is_file() and p.suffix.lower() in ALLOWED_IMG_EXTS and p.resolve() not in embedded_images
             )
-            # Enforce project root containment
             valid_shots: list[Path] = []
             for p in candidates:
                 try:
@@ -523,34 +753,20 @@ def render_brd_pdf(
                         landscape.append((p, cap))
 
                 pdf.add_page()
-                pdf.draw_h2("Lampiran: Tampilan Antarmuka Aplikasi (UI Screenshots)", usable_w)
-                pdf.set_x(16)
-                pdf.set_font(pdf.font_family_name, "", 9.2)
-                pdf.set_text_color(*C_MUTED)
-                pdf.multi_cell(
-                    usable_w,
-                    5.0,
-                    pdf.clean(
-                        "Tangkapan layar berikut menunjukkan implementasi antarmuka aplikasi aktual "
-                        "yang telah dibangun sesuai keputusan desain dan aturan bisnis pada BRD ini."
-                    ),
-                )
-                pdf.ln(3)
-
+                pdf.draw_h2("Lampiran Tambahan: Tampilan Antarmuka Lainnya", usable_w)
                 fig_num = 1
                 for img_path, cap in landscape:
-                    pdf.draw_single_figure(img_path, f"Gambar {fig_num} — {cap}", usable_w, max_h=96.0)
+                    pdf.draw_single_figure(img_path, f"Gambar Tambahan {fig_num} — {cap}", usable_w, max_h=96.0)
                     embedded_images.add(img_path)
                     fig_num += 1
-
                 for idx in range(0, len(portrait), 2):
                     chunk = portrait[idx : idx + 2]
                     labeled = []
                     for img_path, cap in chunk:
-                        labeled.append((img_path, f"Gambar {fig_num} — {cap} (Mobile)"))
+                        labeled.append((img_path, f"Gambar Tambahan {fig_num} — {cap} (Mobile)"))
                         embedded_images.add(img_path)
                         fig_num += 1
-                    pdf.draw_portrait_pair(labeled, usable_w, max_h=112.0)
+                    pdf.draw_portrait_pair(labeled, usable_w, max_h=105.0)
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     pdf.output(str(out_path))
@@ -558,22 +774,27 @@ def render_brd_pdf(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Generate polished BRD PDF with UI screenshots from docs/brd-clarified.md.")
+    parser = argparse.ArgumentParser(
+        description="Generate executive BRD PDF with Role Visibility Matrix and End-to-End Annotated Screenshots."
+    )
     parser.add_argument("--brd", required=True, help="Path to docs/brd-clarified.md")
     parser.add_argument("--out", required=True, help="Output PDF path (e.g., docs/brd-final.pdf)")
-    parser.add_argument("--screenshots", default=None, help="Optional directory containing application screenshots (defaults to docs/screenshots if present)")
-    parser.add_argument("--no-screenshots", action="store_true", help="Disable automatic screenshot appendix")
+    parser.add_argument("--manifest", default=None, help="Optional path to .docs-manifest.json containing brdVisualGuide")
+    parser.add_argument("--screenshots", default=None, help="Optional fallback directory for screenshots")
+    parser.add_argument("--no-screenshots", action="store_true", help="Disable automatic fallback screenshot appendix")
     args = parser.parse_args()
 
     brd_path = Path(args.brd).resolve()
     if not brd_path.exists():
         raise SystemExit(f"Error: BRD markdown file not found: {brd_path}")
 
+    manifest_path = Path(args.manifest).resolve() if args.manifest else None
     shots_dir = Path(args.screenshots).resolve() if args.screenshots else None
     out_path = Path(args.out).resolve()
     pages, img_count = render_brd_pdf(
         brd_path,
         out_path,
+        manifest_path=manifest_path,
         screenshots_dir=shots_dir,
         include_gallery=not args.no_screenshots,
     )

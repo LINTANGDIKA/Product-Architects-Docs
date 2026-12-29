@@ -168,6 +168,39 @@ Before invoking `build_user_ppt.py` and `build_dev_docs.py`, generate
         "source": "docs/brd-clarified.md"
       }
     ]
+  },
+  "brdVisualGuide": {
+    "roleAccessMatrix": [
+      {
+        "role": "Karyawan / Staff",
+        "landingPage": "/ringkasan",
+        "visibleMenus": ["Ringkasan", "Klaim saya", "Notifikasi", "Ganti password"],
+        "visibleData": "Hanya melihat dan mengelola klaim yang dibuat oleh akun sendiri.",
+        "hiddenRestricted": "Menu Persetujuan, Pembayaran, Semua klaim, Delegasi, seluruh menu Admin, dan URL klaim orang lain (server balas 404)."
+      }
+    ],
+    "endToEndWalkthrough": [
+      {
+        "stepNumber": 1,
+        "stage": "Pengajuan",
+        "actor": "Karyawan",
+        "title": "Karyawan Mengajukan Klaim & Unggah Struk",
+        "screenshot": "screenshots/buat-klaim.png",
+        "flowExplanation": "Penjelasan alur dari awal langkah ini hingga pemicu tahap berikutnya.",
+        "visibleForRole": "Form input, pratinjau rute approval otomatis, tombol Simpan Draf & Ajukan.",
+        "hiddenForRole": "Tombol keputusan approver, daftar klaim karyawan lain, dan menu pembayaran Finance."
+      },
+      {
+        "stepNumber": 2,
+        "stage": "Akses Mobile",
+        "actor": "Karyawan",
+        "title": "Pemantauan Status & Detail di Ponsel",
+        "screenshots": ["screenshots/klaim-saya-ponsel.png", "screenshots/detail-ponsel.png"],
+        "flowExplanation": "Penjelasan alur tampilan mobile untuk memantau status klaim dan mengunggah revisi.",
+        "visibleForRole": "Ringkasan status, detail item, dan aksi pemilik klaim.",
+        "hiddenForRole": "Menu approver, pembayaran, dan konfigurasi admin."
+      }
+    ]
   }
 }
 ```
