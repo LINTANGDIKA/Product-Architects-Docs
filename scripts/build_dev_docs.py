@@ -1,6 +1,12 @@
 #!/usr/bin/env python3
 """
-Interactive, Bilingual (ID/EN), Dark/Light Developer Documentation HTML Generator.
+Interactive, Bilingual (ID/EN), Dark/Light Developer Documentation HTML Generator (v1.2).
+
+Upgrades in v1.2:
+- Hierarchical collapsible Folder Tree in Codebase Explorer (like an IDE tree)
+  with Expand All / Collapse All, per-folder file & risk counts, and automatic
+  ancestor expansion when searching or jumping from Journeys/Risks/APIs.
+- Overflow-safe CSS for deep nested file paths on desktop & mobile.
 
 Security guarantees:
 - Python standard library only (zero external runtime dependencies).
@@ -210,7 +216,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
 
   .main {
     padding: 28px 36px 60px;
-    max-width: 1200px;
+    max-width: 1240px;
     width: 100%;
   }
   .topbar {
@@ -311,6 +317,9 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     padding: 2px 8px;
     border-radius: 6px;
     cursor: pointer;
+    max-width: 100%;
+    text-align: left;
+    overflow-wrap: anywhere;
   }
   .line-pill:hover { border-color: var(--accent); }
   .pill-row {
@@ -318,6 +327,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     flex-wrap: wrap;
     gap: 8px;
     margin-bottom: 16px;
+    align-items: center;
   }
   .filter-chip {
     border: 1px solid var(--border);
@@ -336,36 +346,119 @@ HTML_TEMPLATE = """<!DOCTYPE html>
   }
   .explorer-grid {
     display: grid;
-    grid-template-columns: 330px 1fr;
+    grid-template-columns: 350px 1fr;
     gap: 16px;
     align-items: start;
   }
-  .file-list {
+  .tree-card {
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .tree-toolbar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--border);
+  }
+  .tree-actions {
+    display: flex;
+    gap: 6px;
+  }
+  .mini-btn {
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    color: var(--muted);
+    padding: 3px 8px;
+    border-radius: 6px;
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .mini-btn:hover { color: var(--text); border-color: var(--accent); }
+  .file-tree {
     max-height: 68vh;
     overflow-y: auto;
     display: flex;
     flex-direction: column;
-    gap: 4px;
+    gap: 2px;
   }
-  .file-item {
+  .tree-children {
+    margin-left: 12px;
+    padding-left: 8px;
+    border-left: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .folder-btn {
+    width: 100%;
     text-align: left;
     border: 1px solid transparent;
     background: transparent;
     color: var(--text);
-    padding: 8px 10px;
-    border-radius: 8px;
+    padding: 6px 8px;
+    border-radius: 7px;
     cursor: pointer;
     font-size: 12.5px;
-    font-family: Consolas, monospace;
+    font-weight: 600;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 6px;
+  }
+  .folder-btn:hover { background: var(--surface-2); }
+  .folder-left {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+  .folder-name {
+    font-family: Consolas, "Cascadia Code", monospace;
+    overflow-wrap: anywhere;
+  }
+  .folder-chevron {
+    color: var(--accent);
+    font-size: 11px;
+    width: 12px;
+    display: inline-block;
+    flex-shrink: 0;
+  }
+  .folder-meta {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex-shrink: 0;
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .file-item {
+    width: 100%;
+    text-align: left;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--text);
+    padding: 6px 8px;
+    border-radius: 7px;
+    cursor: pointer;
+    font-size: 12.5px;
+    font-family: Consolas, "Cascadia Code", monospace;
     display: flex;
     justify-content: space-between;
     gap: 8px;
     align-items: center;
   }
+  .file-item span:first-child { min-width: 0; overflow-wrap: anywhere; }
+  .file-item span:last-child { flex-shrink: 0; }
   .file-item:hover { background: var(--surface-2); }
   .file-item.active {
     background: var(--accent-soft);
     border-color: var(--accent);
+    color: var(--accent);
   }
   .journey-steps {
     display: flex;
@@ -406,12 +499,15 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     letter-spacing: 0.05em;
   }
   .mono { font-family: Consolas, "Cascadia Code", monospace; font-size: 12.5px; }
+  td.mono, h2.mono { overflow-wrap: anywhere; }
   .muted { color: var(--muted); }
   .stack-gap { display: flex; flex-direction: column; gap: 14px; }
+  .layout > *, .grid-2 > *, .explorer-grid > *, .stack-gap > * { min-width: 0; }
   @media (max-width: 920px) {
     .layout { grid-template-columns: 1fr; }
     .sidebar { position: static; height: auto; border-right: none; border-bottom: 1px solid var(--border); }
-    .explorer-grid { grid-template-columns: 1fr; }
+    .explorer-grid, .grid-2 { grid-template-columns: minmax(0, 1fr); }
+    .table-wrap table { min-width: 560px; }
     .main { padding: 20px 16px 48px; }
   }
 </style>
@@ -464,7 +560,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       sub: {
         overview: "Peta arsitektur, stack teknologi, dan panduan cepat menjalankan proyek.",
         journeys: "Ikuti perjalanan data dari UI sampai Database lengkap dengan nomor baris kode.",
-        explorer: "Klik file untuk melihat peran, fungsi/simbol dengan nomor baris asli, dan risikonya.",
+        explorer: "Buka folder untuk melihat daftar file, peran modul, simbol bernomor baris asli, dan risikonya.",
         risks: "Daftar potensi bug, celah keamanan, dan bottleneck performa di masa depan.",
         audits: "Hasil verifikasi keamanan, performa load/post data, serta katalog endpoint API.",
         ops: "Panduan Correlation ID, daftar kode error user vs developer, dan keputusan bisnis BRD."
@@ -487,7 +583,10 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       apis: "Katalog Endpoint API",
       logging: "Structured Logging & Redaction",
       errMatrix: "Matriks Error: User vs Developer",
-      decisions: "Log Keputusan Bisnis (BRD Clarified)"
+      decisions: "Log Keputusan Bisnis (BRD Clarified)",
+      treeTitle: "Struktur Folder",
+      expandAll: "Buka Semua",
+      collapseAll: "Tutup Semua"
     },
     en: {
       kicker: "Developer Docs",
@@ -503,7 +602,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       sub: {
         overview: "Architecture map, technology stack, and quick local setup guide.",
         journeys: "Follow real request lifecycles from UI to Database with exact source line numbers.",
-        explorer: "Inspect each file's role, verified symbol line numbers, and attached risks.",
+        explorer: "Browse folders to inspect each file's role, verified symbol line numbers, and attached risks.",
         risks: "Proactive watchlist of potential future bugs, security gaps, and scaling bottlenecks.",
         audits: "Security & Read/Write performance verification results plus the API catalog.",
         ops: "Correlation ID logging spec, user-vs-developer error matrix, and BRD business decisions."
@@ -526,9 +625,21 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       apis: "API Endpoint Catalog",
       logging: "Structured Logging & Redaction",
       errMatrix: "Error Matrix: User vs Developer",
-      decisions: "Business Decisions Log (BRD Clarified)"
+      decisions: "Business Decisions Log (BRD Clarified)",
+      treeTitle: "Folder Tree",
+      expandAll: "Expand All",
+      collapseAll: "Collapse All"
     }
   };
+
+  function collectTopFolders(files) {
+    const set = new Set();
+    files.forEach((f) => {
+      const parts = f.path.split("/");
+      if (parts.length > 1) set.add(parts[0]);
+    });
+    return set;
+  }
 
   let state = {
     lang: localStorage.getItem("devdocs_lang") || "id",
@@ -538,8 +649,19 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     layerFilter: "ALL",
     sevFilter: "ALL",
     selectedFile: (DATA.scan.files && DATA.scan.files[0] && DATA.scan.files[0].path) || "",
-    selectedJourney: (DATA.devDocs.requestJourneys && DATA.devDocs.requestJourneys[0] && DATA.devDocs.requestJourneys[0].id) || ""
+    selectedJourney: (DATA.devDocs.requestJourneys && DATA.devDocs.requestJourneys[0] && DATA.devDocs.requestJourneys[0].id) || "",
+    expandedFolders: collectTopFolders(DATA.scan.files || [])
   };
+
+  function expandAncestors(filePath) {
+    if (!filePath) return;
+    const parts = filePath.split("/");
+    let acc = "";
+    for (let i = 0; i < parts.length - 1; i++) {
+      acc = acc ? acc + "/" + parts[i] : parts[i];
+      state.expandedFolders.add(acc);
+    }
+  }
 
   function t(val) {
     if (val && typeof val === "object" && !Array.isArray(val)) {
@@ -582,6 +704,8 @@ HTML_TEMPLATE = """<!DOCTYPE html>
   function jumpToFile(filePath) {
     if (!filePath) return;
     state.selectedFile = filePath;
+    state.layerFilter = "ALL";
+    expandAncestors(filePath);
     state.tab = "explorer";
     render();
   }
@@ -613,6 +737,89 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     ]);
   }
 
+  function buildFolderTree(files, riskMap) {
+    const root = { name: "", fullPath: "", folders: new Map(), files: [], fileCount: 0, riskCount: 0 };
+    files.forEach((f) => {
+      const parts = f.path.split("/");
+      let node = root;
+      const rCount = riskMap.get(f.path) || 0;
+      node.fileCount += 1;
+      node.riskCount += rCount;
+      for (let i = 0; i < parts.length - 1; i++) {
+        const seg = parts[i];
+        const nextPath = node.fullPath ? node.fullPath + "/" + seg : seg;
+        if (!node.folders.has(seg)) {
+          node.folders.set(seg, { name: seg, fullPath: nextPath, folders: new Map(), files: [], fileCount: 0, riskCount: 0 });
+        }
+        node = node.folders.get(seg);
+        node.fileCount += 1;
+        node.riskCount += rCount;
+      }
+      node.files.push({ file: f, basename: parts[parts.length - 1], riskCount: rCount });
+    });
+    return root;
+  }
+
+  function collectAllFolderPaths(node, out) {
+    node.folders.forEach((child) => {
+      out.push(child.fullPath);
+      collectAllFolderPaths(child, out);
+    });
+  }
+
+  function renderTreeNode(node, forceExpand) {
+    const frag = document.createDocumentFragment();
+
+    const sortedFolders = Array.from(node.folders.values()).sort((a, b) => a.name.localeCompare(b.name));
+    sortedFolders.forEach((folder) => {
+      const isOpen = forceExpand || state.expandedFolders.has(folder.fullPath);
+      const chevron = isOpen ? "▾" : "▸";
+      const folderBtn = el("button", {
+        type: "button",
+        class: "folder-btn",
+        onClick: () => {
+          if (state.expandedFolders.has(folder.fullPath)) state.expandedFolders.delete(folder.fullPath);
+          else state.expandedFolders.add(folder.fullPath);
+          render();
+        }
+      }, [
+        el("span", { class: "folder-left" }, [
+          el("span", { class: "folder-chevron", text: chevron }),
+          el("span", { class: "folder-name", text: folder.name + "/" })
+        ]),
+        el("span", { class: "folder-meta" }, [
+          el("span", { text: String(folder.fileCount) }),
+          folder.riskCount ? el("span", { class: "badge badge-medium", text: String(folder.riskCount) }) : null
+        ])
+      ]);
+      frag.appendChild(folderBtn);
+
+      if (isOpen) {
+        const childrenWrap = el("div", { class: "tree-children" });
+        childrenWrap.appendChild(renderTreeNode(folder, forceExpand));
+        frag.appendChild(childrenWrap);
+      }
+    });
+
+    const sortedFiles = node.files.slice().sort((a, b) => a.basename.localeCompare(b.basename));
+    sortedFiles.forEach((entry) => {
+      const f = entry.file;
+      frag.appendChild(el("button", {
+        type: "button",
+        class: "file-item" + (state.selectedFile === f.path ? " active" : ""),
+        title: f.path,
+        onClick: () => { state.selectedFile = f.path; render(); }
+      }, [
+        el("span", { text: entry.basename }),
+        entry.riskCount
+          ? el("span", { class: "badge badge-medium", text: String(entry.riskCount) })
+          : el("span", { class: "muted", text: f.lines + "L" })
+      ]));
+    });
+
+    return frag;
+  }
+
   function renderOverview() {
     const u = UI[state.lang];
     const sum = DATA.scan.summary || {};
@@ -623,7 +830,6 @@ HTML_TEMPLATE = """<!DOCTYPE html>
 
     const root = el("div", { class: "stack-gap" });
 
-    // Stats Grid
     root.appendChild(el("div", { class: "stats-grid" }, [
       el("div", { class: "stat-card" }, [el("div", { class: "stat-label", text: u.stats.files }), el("div", { class: "stat-val", text: String(sum.totalFiles || 0) })]),
       el("div", { class: "stat-card" }, [el("div", { class: "stat-label", text: u.stats.lines }), el("div", { class: "stat-val", text: String(sum.totalLines || 0) })]),
@@ -632,7 +838,6 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       el("div", { class: "stat-card" }, [el("div", { class: "stat-label", text: u.stats.sec }), el("div", { class: "stat-val", text: secPass + "/" + secChecks.length })])
     ]));
 
-    // Summary & Stack
     const stack = (DATA.project && DATA.project.stack) || {};
     root.appendChild(el("div", { class: "card" }, [
       el("div", { class: "pill-row" }, [
@@ -644,7 +849,6 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       el("p", { text: t(DATA.devDocs.summary || (DATA.project && DATA.project.tagline) || "") })
     ]));
 
-    // Architecture Layers
     const layers = DATA.devDocs.architectureLayers || [];
     if (layers.length) {
       const lGrid = el("div", { class: "grid-2" }, layers.map((ly) =>
@@ -660,7 +864,6 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       root.appendChild(el("div", {}, [el("h2", { class: "section-title", text: u.archLayers }), lGrid]));
     }
 
-    // Quick Start & Env Vars
     const qs = DATA.devDocs.quickStart || {};
     const cmds = qs.commands || [];
     const envs = qs.envVars || [];
@@ -742,6 +945,13 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       return true;
     });
 
+    const riskMap = new Map();
+    (DATA.risks || []).forEach((r) => {
+      if (r.file) riskMap.set(r.file, (riskMap.get(r.file) || 0) + 1);
+    });
+
+    const treeRoot = buildFolderTree(filtered, riskMap);
+
     const root = el("div", { class: "stack-gap" });
     root.appendChild(el("div", { class: "pill-row" }, layers.map((ly) =>
       el("button", {
@@ -753,23 +963,42 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     )));
 
     const grid = el("div", { class: "explorer-grid" });
-    const listCard = el("div", { class: "card file-list" });
-    if (!filtered.length) {
-      listCard.appendChild(el("div", { class: "muted", text: u.noData }));
-    } else {
-      filtered.forEach((f) => {
-        const riskCount = (DATA.risks || []).filter((r) => r.file === f.path).length;
-        listCard.appendChild(el("button", {
+    const treeCard = el("div", { class: "card tree-card" });
+
+    treeCard.appendChild(el("div", { class: "tree-toolbar" }, [
+      el("strong", { style: "font-size:13px;", text: u.treeTitle + " (" + filtered.length + ")" }),
+      el("div", { class: "tree-actions" }, [
+        el("button", {
           type: "button",
-          class: "file-item" + (state.selectedFile === f.path ? " active" : ""),
-          onClick: () => { state.selectedFile = f.path; render(); }
-        }, [
-          el("span", { text: f.path }),
-          riskCount ? el("span", { class: "badge badge-medium", text: String(riskCount) }) : el("span", { class: "muted", text: f.lines + "L" })
-        ]));
-      });
+          class: "mini-btn",
+          text: u.expandAll,
+          onClick: () => {
+            const allPaths = [];
+            collectAllFolderPaths(treeRoot, allPaths);
+            state.expandedFolders = new Set(allPaths);
+            render();
+          }
+        }),
+        el("button", {
+          type: "button",
+          class: "mini-btn",
+          text: u.collapseAll,
+          onClick: () => {
+            state.expandedFolders = new Set();
+            render();
+          }
+        })
+      ])
+    ]));
+
+    const treeBody = el("div", { class: "file-tree" });
+    if (!filtered.length) {
+      treeBody.appendChild(el("div", { class: "muted", text: u.noData }));
+    } else {
+      treeBody.appendChild(renderTreeNode(treeRoot, Boolean(q)));
     }
-    grid.appendChild(listCard);
+    treeCard.appendChild(treeBody);
+    grid.appendChild(treeCard);
 
     const current = files.find((f) => f.path === state.selectedFile) || filtered[0];
     const detailCard = el("div", { class: "card stack-gap" });
@@ -801,7 +1030,6 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         detailCard.appendChild(hlWrap);
       }
 
-      // Verified Symbols from read-only scanner
       const syms = current.symbols || [];
       detailCard.appendChild(el("strong", { text: u.symbols }));
       if (syms.length) {
@@ -820,7 +1048,6 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         detailCard.appendChild(el("div", { class: "muted", text: u.noData }));
       }
 
-      // Attached risks
       const fRisks = (DATA.risks || []).filter((r) => r.file === current.path);
       if (fRisks.length) {
         detailCard.appendChild(el("strong", { text: u.attachedRisks }));
@@ -919,7 +1146,6 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       auditCard(u.perfAudit, DATA.devDocs.performanceAudit)
     ]));
 
-    // API Endpoints Catalog
     const apis = DATA.devDocs.apiEndpoints || [];
     const apiCard = el("div", { class: "card" }, [el("h2", { class: "section-title", text: u.apis })]);
     if (apis.length) {
@@ -948,7 +1174,6 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     const root = el("div", { class: "stack-gap" });
     const logSpec = DATA.devDocs.loggingAndErrors || {};
 
-    // Logging spec card
     const logCard = el("div", { class: "card" }, [
       el("h2", { class: "section-title", text: u.logging }),
       el("div", { class: "pill-row", style: "margin-top:10px;" }, [
@@ -960,7 +1185,6 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     ]);
     root.appendChild(logCard);
 
-    // Error Matrix
     const errCodes = logSpec.errorCodes || [];
     const errCard = el("div", { class: "card" }, [el("h2", { class: "section-title", text: u.errMatrix })]);
     if (errCodes.length) {
@@ -981,7 +1205,6 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     }
     root.appendChild(errCard);
 
-    // BRD Decisions
     const decs = DATA.devDocs.businessDecisions || [];
     const decCard = el("div", { class: "card" }, [el("h2", { class: "section-title", text: u.decisions })]);
     if (decs.length) {

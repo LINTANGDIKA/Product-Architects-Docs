@@ -28,11 +28,12 @@ Built for real-world consulting, software house, and enterprise workflows where 
           • Performance Guard (Fast Load/GET & Safe Post/POST)
           • Structured JSON Logging + Error Reference ID (`ERR-XXXX`) + Log Redaction
 [Phase 6] Verification Gate (Build, Test, Read-Only Codebase Scan, Risk Audit)
-[Phase 7] Auto-Generate Dual Handover Docs:
-          1) docs/user-guide.pptx  — Clean, executive & user-friendly PowerPoint deck
-          2) docs/dev-docs.html    — Offline, XSS-safe interactive Developer Docs
-                                     (Bilingual ID/EN, Dark/Light, Verified Line Numbers,
-                                      Interactive Request Journeys, Bug & Risk Radar)
+[Phase 7] Auto-Generate Triple Handover Docs:
+          1) docs/brd-final.pdf    — Executive locked BRD PDF (especially for from-scratch Path B)
+          2) docs/user-guide.pptx  — Clean, executive & user-friendly PowerPoint deck
+          3) docs/dev-docs.html    — Offline, XSS-safe interactive Developer Docs
+                                     (Collapsible Folder Tree, Bilingual ID/EN, Dark/Light,
+                                      Verified Line Numbers, Request Journeys, Bug & Risk Radar)
 ```
 
 Also supports **Sync Mode** to scan an existing or updated codebase and regenerate both handover documents without starting over.
@@ -44,11 +45,12 @@ Also supports **Sync Mode** to scan an existing or updated codebase and regenera
 All automation scripts in `scripts/` follow three non-negotiable security rules:
 
 1. **Strictly Pinned Dependencies (`scripts/requirements.txt`):**
-   - `python-pptx==1.0.2`, `lxml==6.2.1`, `pillow==13.0.0`, `XlsxWriter==3.3.7`, `typing-extensions==4.16.0` — audited with `pip-audit` (**0 known vulnerabilities**).
+   - `python-pptx==1.0.2`, `lxml==6.2.1`, `pillow==13.0.0`, `XlsxWriter==3.3.7`, `typing-extensions==4.16.0`, `fpdf2==2.9.0`, `fonttools==4.69.1`, `defusedxml==0.7.1` — audited with `pip-audit` (**0 known vulnerabilities**).
    - Never auto-upgrades to unpinned `@latest` packages.
 2. **100% Read-Only Scanner (`scripts/scan_codebase.py`):**
    - Python standard library only. Never imports, evaluates (`eval`/`exec`), or executes scanned repository code.
-   - Automatically skips `.env`, private keys (`*.pem`, `*.key`), lockfiles, and build folders.
+   - Automatically skips `.env`, private keys (`*.pem`, `*.key`), lockfiles, `node_modules`, `vendor`, `storage`, `bootstrap/cache`, and build folders.
+   - Includes full read-only PHP (`class`/`interface`/`trait`/`enum`/`method`), JS/TS, Python, Go, SQL, and route line-number extraction.
 3. **Zero-XSS Offline Dev Docs (`scripts/build_dev_docs.py`):**
    - 100% self-contained offline HTML (no external CDN requests that could leak repo metadata).
    - Strict `html.escape`, safe JSON embedding (`</script>` breakout prevented), and DOM `textContent`-only rendering.
@@ -109,11 +111,16 @@ uv run --with-requirements scripts/requirements.txt python scripts/build_user_pp
   --manifest /path/to/project/docs/.docs-manifest.json \
   --out /path/to/project/docs/user-guide.pptx
 
-# 3. Generate Interactive Bilingual (ID/EN) Dark/Light Developer Docs (.html)
+# 3. Generate Interactive Bilingual (ID/EN) Dark/Light Developer Docs (.html) with Folder Tree
 python scripts/build_dev_docs.py \
   --manifest /path/to/project/docs/.docs-manifest.json \
   --scan /path/to/project/docs/.scan-report.json \
   --out /path/to/project/docs/dev-docs.html
+
+# 4. Generate Executive Locked BRD PDF (.pdf) from docs/brd-clarified.md
+uv run --with-requirements scripts/requirements.txt python scripts/build_brd_pdf.py \
+  --brd /path/to/project/docs/brd-clarified.md \
+  --out /path/to/project/docs/brd-final.pdf
 ```
 
 ---
@@ -138,9 +145,10 @@ product-architect-docs/
 │   └── 07-docs-schema.md            # Manifest schema for PPT & HTML generators
 └── scripts/
     ├── requirements.txt             # Pinned, pip-audit-verified dependencies (0 CVEs)
-    ├── scan_codebase.py             # 100% read-only scanner + static risk detector
+    ├── scan_codebase.py             # 100% read-only scanner (PHP/TS/JS/Py/Go/SQL) + risk radar
+    ├── build_brd_pdf.py             # Executive BRD PDF (.pdf) generator from brd-clarified.md
     ├── build_user_ppt.py            # User Guide PowerPoint (.pptx) generator
-    └── build_dev_docs.py            # Offline, XSS-safe interactive Dev Docs (.html) generator
+    └── build_dev_docs.py            # Offline, XSS-safe Dev Docs (.html) with Folder Tree
 ```
 
 ---

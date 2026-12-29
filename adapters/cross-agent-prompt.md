@@ -42,10 +42,11 @@ You MUST follow the `product-architect-docs` engineering pipeline located in
    - When writing `docs/.docs-manifest.json`, output STRICT valid JSON (double
      quotes, no trailing commas, no comments, no `<think>` tags inside the file)
      matching `references/07-docs-schema.md`.
-   - Always run `scripts/build_user_ppt.py` with the strictly pinned
-     `scripts/requirements.txt` via `uv run --with-requirements`.
-   - Always run `scripts/build_dev_docs.py` (offline, XSS-safe, bilingual ID/EN,
-     dark/light mode).
+   - Always run `scripts/build_user_ppt.py` and `scripts/build_brd_pdf.py`
+     with the strictly pinned `scripts/requirements.txt` via
+     `uv run --with-requirements`.
+   - Always run `scripts/build_dev_docs.py` (offline, XSS-safe, collapsible
+     Folder Tree, bilingual ID/EN, dark/light mode).
 ```
 
 ## Recommended Model Pairing (Chinese AI Ecosystem)

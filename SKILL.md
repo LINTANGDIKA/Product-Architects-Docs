@@ -101,6 +101,11 @@ blueprint before scaffolding:
 > generation.
 
 ### Phase 5 — Build Application (Secure, Fast, Observable)
+For brand-new projects (Mode A), initialize a local Git repository (`git init` +
+sensible `.gitignore` excluding `.env`, `node_modules`, `vendor`, `storage`,
+build outputs) before writing application code so changes have clean version
+history.
+
 Before writing code, read and enforce ALL three engineering guards:
 1. [04-security-guard.md](./references/04-security-guard.md) — OWASP Top 10,
    server-side authorization/anti-IDOR, strict schema validation, parameterized
@@ -140,9 +145,18 @@ Read [07-docs-schema.md](./references/07-docs-schema.md).
    ```bash
    uv run --with-requirements "<skill_dir>/scripts/requirements.txt" python "<skill_dir>/scripts/build_user_ppt.py" --manifest "<project_root>/docs/.docs-manifest.json" --out "<project_root>/docs/user-guide.pptx"
    ```
-3. Generate the **Interactive Developer Docs** (`<project_root>/docs/dev-docs.html`):
+3. Generate the **Interactive Developer Docs** (`<project_root>/docs/dev-docs.html`,
+   with collapsible Folder Tree, bilingual ID/EN, dark/light mode, verified line
+   numbers, and Bug & Risk Radar):
    ```bash
    python "<skill_dir>/scripts/build_dev_docs.py" --manifest "<project_root>/docs/.docs-manifest.json" --scan "<project_root>/docs/.scan-report.json" --out "<project_root>/docs/dev-docs.html"
    ```
-4. Verify both output files exist, are non-empty, and report clickable links to
-   the user along with a concise summary of open risks/watch-items.
+4. Generate the **Final BRD PDF** (`<project_root>/docs/brd-final.pdf`) whenever
+   `docs/brd-clarified.md` exists (MANDATORY for Path B / from-scratch builds
+   where no initial BRD file existed; recommended for Path A as the locked
+   sign-off record):
+   ```bash
+   uv run --with-requirements "<skill_dir>/scripts/requirements.txt" python "<skill_dir>/scripts/build_brd_pdf.py" --brd "<project_root>/docs/brd-clarified.md" --out "<project_root>/docs/brd-final.pdf"
+   ```
+5. Verify all generated output files exist, are non-empty, and report clickable
+   links to the user along with a concise summary of open risks/watch-items.

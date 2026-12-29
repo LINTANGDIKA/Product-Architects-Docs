@@ -57,7 +57,7 @@ Present findings in three structured sections:
 
 ---
 
-## Locking Decisions (`docs/brd-clarified.md`)
+## Locking Decisions (`docs/brd-clarified.md` + `docs/brd-final.pdf`)
 
 Once Gate 1 is cleared, save `docs/brd-clarified.md` containing:
 - Approved feature scope (in-scope vs explicitly out-of-scope)
@@ -66,3 +66,10 @@ Once Gate 1 is cleared, save `docs/brd-clarified.md` containing:
   decision, and the rationale). This log MUST be carried forward into the
   Developer Documentation (`dev-docs.html`) so future developers understand why
   business logic was implemented that way.
+- As subsequent gates (Design, Tech Stack, Blueprint edge cases) are approved,
+  append their final decisions to `docs/brd-clarified.md`.
+- **PDF Export (`docs/brd-final.pdf`):** Especially for **Path B (from scratch)**
+  where the user had no original BRD file (and recommended for Path A sign-off
+  too), export `docs/brd-clarified.md` to `docs/brd-final.pdf` via
+  `scripts/build_brd_pdf.py` (in Phase 7, or immediately after Gate 1 if the
+  user wants an early stakeholder sign-off PDF).

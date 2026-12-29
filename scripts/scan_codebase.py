@@ -1,18 +1,21 @@
 #!/usr/bin/env python3
 """
-100% READ-ONLY Codebase Scanner for product-architect-docs.
+100% READ-ONLY Codebase Scanner for product-architect-docs (v1.2).
 
 Security guarantees:
 - Uses Python standard library only (zero third-party dependencies).
 - Strictly read-only: NEVER executes, imports, evaluates, or modifies target code.
-- Skips secret files (.env, *.pem, *.key) and noisy directories (node_modules, .git, etc.).
-- Extracts exact 1-based line numbers for symbols/routes/tables and detects static
-  security, performance, and maintainability/bug risks.
+- Skips secret files (.env, *.pem, *.key) and framework/runtime directories
+  (node_modules, vendor, storage, bootstrap/cache, .git, etc.).
+- Extracts exact 1-based line numbers for symbols/routes/tables (including full
+  PHP class/interface/trait/enum/method support and Laravel routes) and detects
+  static security, performance, and maintainability/bug risks.
 """
 
 from __future__ import annotations
 
 import argparse
+import bisect
 import datetime
 import json
 import os
@@ -30,6 +33,8 @@ SKIP_DIRS = {
     ".next",
     ".nuxt",
     ".svelte-kit",
+    ".turbo",
+    ".cache",
     "__pycache__",
     ".pytest_cache",
     ".mypy_cache",
@@ -40,11 +45,19 @@ SKIP_DIRS = {
     "obj",
     "target",
     "vendor",
+    "storage",
     "coverage",
     ".idea",
     ".vscode",
     "docs",
 }
+
+SKIP_REL_DIR_PREFIXES = (
+    "bootstrap/cache",
+    "backend/bootstrap/cache",
+    "public/build",
+    "backend/public/build",
+)
 
 SKIP_FILE_NAMES = {
     "package-lock.json",
@@ -102,16 +115,34 @@ MAX_FILE_BYTES = 1_000_000  # 1 MB safety ceiling
 
 # Symbol extraction patterns (regex-based, purely textual, never executes code)
 SYMBOL_PATTERNS = [
-    ("class", re.compile(r"^\s*(?:export\s+)?(?:default\s+)?(?:abstract\s+|public\s+|private\s+|internal\s+)?class\s+([A-Za-z_][A-Za-z0-9_]*)")),
-    ("interface", re.compile(r"^\s*(?:export\s+)?(?:public\s+)?interface\s+([A-Za-z_][A-Za-z0-9_]*)")),
+    ("class", re.compile(r"^\s*(?:export\s+)?(?:default\s+)?(?:abstract\s+|public\s+|private\s+|internal\s+|sealed\s+|final\s+)?class\s+([A-Za-z_][A-Za-z0-9_]*)")),
+    ("interface", re.compile(r"^\s*(?:export\s+)?(?:public\s+|internal\s+)?interface\s+([A-Za-z_][A-Za-z0-9_]*)")),
     ("function", re.compile(r"^\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(")),
     ("function", re.compile(r"^\s*(?:export\s+)?(?:const|let)\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(?:async\s*)?\([^)]*\)\s*(?::[^=]+)?=>")),
     ("function", re.compile(r"^\s*(?:async\s+)?def\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(")),
     ("function", re.compile(r"^\s*func\s+(?:\([^)]*\)\s*)?([A-Za-z_][A-Za-z0-9_]*)\s*\(")),
     ("route", re.compile(r"(?:app|router|fastify)\.(get|post|put|patch|delete)\s*\(\s*['\"`]([^'\"`]+)['\"`]", re.IGNORECASE)),
+    ("route", re.compile(r"Route::(get|post|put|patch|delete|apiResource|resource)\s*\(\s*['\"]([^'\"]+)['\"]", re.IGNORECASE)),
     ("route", re.compile(r"@(?:Get|Post|Put|Patch|Delete|RequestMapping|app\.(?:get|post|put|patch|delete)|router\.(?:get|post|put|patch|delete))\s*\(\s*['\"]([^'\"]*)['\"]", re.IGNORECASE)),
     ("table", re.compile(r"^\s*(?:CREATE\s+TABLE(?:\s+IF\s+NOT\s+EXISTS)?|model)\s+[`\"']?([A-Za-z_][A-Za-z0-9_.]*)[`\"']?", re.IGNORECASE)),
+    ("table", re.compile(r"Schema::create\s*\(\s*['\"]([A-Za-z_][A-Za-z0-9_]*)['\"]")),
 ]
+
+# PHP declarations are matched on masked text (see mask_php), so strings and comments never count.
+PHP_TYPE_RE = re.compile(
+    r"(?<![\w$>:\\])(class|interface|trait|enum)\s+(?!(?:extends|implements)\b)([^\W\d]\w*)(?=\s*(?:\{|:|extends\b|implements\b))",
+    re.IGNORECASE,
+)
+PHP_FUNCTION_RE = re.compile(r"(?<![\w$>:\\])function\s+(?:&\s*)?([^\W\d]\w*)\s*\(", re.IGNORECASE)
+PHP_SKIP_RE = re.compile(
+    r"""(?P<close>\?>)"""
+    r"""|(?P<comment>/\*.*?(?:\*/|\Z)|(?://|\#(?!\[))[^\n]*?(?=\?>|\n|\Z))"""
+    r"""|(?P<heredoc><<<[ \t]*(?P<q>["']?)(?P<tag>[^\W\d]\w*)(?P=q)\r?\n(?:.*?\n)??[ \t]*(?P=tag)\b)"""
+    r"""|(?P<string>'(?:[^'\\]|\\.)*(?:'|\Z)|"(?:[^"\\]|\\.)*(?:"|\Z)|`(?:[^`\\]|\\.)*(?:`|\Z))""",
+    re.DOTALL,
+)
+PHP_SIGNATURE_RE = re.compile(r"[()\[\]{;]")
+PHP_OPEN_RE = re.compile(r"<\?(?:php\b|=)", re.IGNORECASE)
 
 # Static Risk Rules (Security, Performance, Potential Bugs)
 RISK_RULES: list[dict[str, Any]] = [
@@ -122,7 +153,7 @@ RISK_RULES: list[dict[str, Any]] = [
         "regex": re.compile(
             r"""(?i)\b(password|passwd|secret|api_?key|jwt_?secret|private_?key|access_?token)\b\s*[:=]\s*['"](?!<|\$\{|process\.env|os\.env|REDACTED|your[-_]|changeme|example)([A-Za-z0-9_\-\/+=\.]{8,})['"]"""
         ),
-        "skip_paths": (".env.example", "test", "spec", "mock", "fixture"),
+        "skip_paths": (".env.example", "test", "spec", "mock", "fixture", "seeder", "factory"),
         "title": {
             "id": "Indikasi secret / kredensial hardcoded di source code",
             "en": "Potential hardcoded secret or credential in source code",
@@ -358,6 +389,103 @@ def is_sensitive_file(name: str) -> bool:
     return any(p.search(name) for p in SENSITIVE_FILE_PATTERNS)
 
 
+def mask_php(text: str) -> str:
+    """Blank out inline HTML, comments, and strings. Offsets and line breaks stay the same."""
+
+    def blank(chunk: str) -> str:
+        return re.sub(r"[^\n]", " ", chunk)
+
+    out: list[str] = []
+    pos = 0
+    while pos < len(text):
+        opening = PHP_OPEN_RE.search(text, pos)
+        if opening is None:
+            break
+        out.append(blank(text[pos : opening.end()]))
+        pos = opening.end()
+        for token in PHP_SKIP_RE.finditer(text, pos):
+            out.append(text[pos : token.start()])
+            out.append(blank(token.group()))
+            pos = token.end()
+            if token.group("close"):
+                break
+        else:
+            out.append(text[pos:])
+            pos = len(text)
+    out.append(blank(text[pos:]))
+    return "".join(out)
+
+
+def extract_php_symbols(text: str) -> list[dict[str, Any]]:
+    """Find PHP types, functions, and methods with their real first and last lines."""
+    code = mask_php(text)
+    line_starts = [0] + [m.end() for m in re.finditer(r"\n", code)]
+
+    def line_of(offset: int) -> int:
+        return bisect.bisect_right(line_starts, offset)
+
+    closing: dict[int, int] = {}
+    opened: list[int] = []
+    for m in re.finditer(r"[{}]", code):
+        if m.group() == "{":
+            opened.append(m.start())
+        elif opened:
+            closing[opened.pop()] = m.start()
+
+    def end_of(start: int) -> tuple[int, int]:
+        depth = 0
+        for m in PHP_SIGNATURE_RE.finditer(code, start):
+            char = m.group()
+            if char in "([":
+                depth += 1
+            elif char in ")]":
+                depth -= 1
+            elif depth == 0:
+                return m.start(), closing.get(m.start(), m.start())
+        return start, start
+
+    symbols: list[dict[str, Any]] = []
+    for m in PHP_TYPE_RE.finditer(code):
+        _, end = end_of(m.end())
+        symbols.append(
+            {
+                "kind": m.group(1).lower(),
+                "name": m.group(2),
+                "line": line_of(m.start()),
+                "endLine": line_of(end),
+                "_at": m.start(),
+            }
+        )
+
+    type_bodies = {end_of(m.end())[0] for m in PHP_TYPE_RE.finditer(code)}
+    for m in re.finditer(r"\bnew\s+(?:readonly\s+)?class\b", code, re.IGNORECASE):
+        type_bodies.add(end_of(m.end())[0])
+    enclosing: list[int] = []
+    braces = iter(re.finditer(r"[{}]", code))
+    brace = next(braces, None)
+    for m in PHP_FUNCTION_RE.finditer(code):
+        while brace is not None and brace.start() < m.start():
+            if brace.group() == "{":
+                enclosing.append(brace.start())
+            elif enclosing:
+                enclosing.pop()
+            brace = next(braces, None)
+        kind = "method" if enclosing and enclosing[-1] in type_bodies else "function"
+        _, end = end_of(m.end() - 1)
+        symbols.append(
+            {
+                "kind": kind,
+                "name": m.group(1),
+                "line": line_of(m.start()),
+                "endLine": line_of(end),
+                "_at": m.start(),
+            }
+        )
+
+    symbols.sort(key=lambda s: s.pop("_at"))
+    return symbols
+
+
 def scan_file(path: Path, rel_posix: str) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     ext = path.suffix.lower()
     lang = SOURCE_EXT_LANG.get(ext, "Docker" if path.name.lower() == "dockerfile" else "Text")
@@ -379,7 +507,6 @@ def scan_file(path: Path, rel_posix: str) -> tuple[dict[str, Any], list[dict[str
             [],
         )
 
-    # Skip binary files safely
     if b"\x00" in raw[:4096]:
         return (
             {
@@ -396,16 +523,17 @@ def scan_file(path: Path, rel_posix: str) -> tuple[dict[str, Any], list[dict[str
 
     text = raw.decode("utf-8", errors="replace")
     lines = text.splitlines()
-    symbols: list[dict[str, Any]] = []
+    is_php = ext == ".php"
+    symbols: list[dict[str, Any]] = extract_php_symbols(text) if is_php else []
     risks: list[dict[str, Any]] = []
     low_path = rel_posix.lower()
 
-    # Track potential N+1 loops (lookahead within 8 lines of a loop header)
     recent_loop_line: int | None = None
 
     for idx, line in enumerate(lines, start=1):
-        # Extract symbols with exact 1-based line numbers
         for kind, pat in SYMBOL_PATTERNS:
+            if is_php and kind not in ("route", "table"):
+                continue
             m = pat.search(line)
             if m:
                 if kind == "route":
@@ -415,7 +543,6 @@ def scan_file(path: Path, rel_posix: str) -> tuple[dict[str, Any], list[dict[str
                 symbols.append({"kind": kind, "name": name, "line": idx})
                 break
 
-        # Detect loop + awaited IO heuristic (potential N+1)
         if LOOP_RE.search(line):
             recent_loop_line = idx
         elif recent_loop_line is not None and idx - recent_loop_line <= 8:
@@ -446,7 +573,6 @@ def scan_file(path: Path, rel_posix: str) -> tuple[dict[str, Any], list[dict[str
         elif recent_loop_line is not None and idx - recent_loop_line > 8:
             recent_loop_line = None
 
-        # Static Risk Rules
         if ext in (".md", ".json", ".lock"):
             continue
         for rule in RISK_RULES:
@@ -467,8 +593,10 @@ def scan_file(path: Path, rel_posix: str) -> tuple[dict[str, Any], list[dict[str
                     }
                 )
 
-    # Estimate symbol endLine conservatively using next symbol start - 1
+    symbols.sort(key=lambda s: s["line"])
     for i, sym in enumerate(symbols):
+        if "endLine" in sym:
+            continue
         next_line = symbols[i + 1]["line"] - 1 if i + 1 < len(symbols) else len(lines)
         sym["endLine"] = max(sym["line"], min(next_line, sym["line"] + 120))
 
@@ -478,7 +606,7 @@ def scan_file(path: Path, rel_posix: str) -> tuple[dict[str, Any], list[dict[str
         "layer": layer,
         "lines": len(lines),
         "bytes": len(raw),
-        "symbols": symbols[:60],
+        "symbols": symbols if is_php else symbols[:60],
     }
     return file_entry, risks
 
@@ -491,7 +619,17 @@ def scan_repository(root: Path) -> dict[str, Any]:
     total_lines = 0
 
     for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS and not d.startswith(".git"))
+        rel_dir = Path(dirpath).relative_to(root).as_posix()
+        kept_dirs: list[str] = []
+        for d in sorted(dirnames):
+            if d in SKIP_DIRS or d.startswith(".git"):
+                continue
+            child_rel = d if rel_dir == "." else f"{rel_dir}/{d}"
+            if any(child_rel == pref or child_rel.startswith(pref + "/") for pref in SKIP_REL_DIR_PREFIXES):
+                continue
+            kept_dirs.append(d)
+        dirnames[:] = kept_dirs
+
         for fname in sorted(filenames):
             if fname in SKIP_FILE_NAMES or is_sensitive_file(fname):
                 continue
@@ -521,7 +659,7 @@ def scan_repository(root: Path) -> dict[str, Any]:
     risks_out.sort(key=lambda r: (severity_rank.get(r["severity"], 9), r["file"], r["lines"]))
 
     return {
-        "scanner": "product-architect-docs/scan_codebase.py (read-only)",
+        "scanner": "product-architect-docs/scan_codebase.py (read-only v1.2)",
         "scannedAt": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "rootName": root.name,
         "summary": {
