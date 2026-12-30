@@ -147,7 +147,8 @@ product-architect-docs/
 │   ├── 04-security-guard.md         # OWASP Top 10, Anti-IDOR, Rate-Limit, Secrets, Audit
 │   ├── 05-performance-guard.md      # Fast Load (GET) & Safe Post (POST) patterns
 │   ├── 06-logging-errors.md         # Structured JSON Logs, Correlation ID, Log Redaction
-│   └── 07-docs-schema.md            # Manifest schema for PPT & HTML generators
+│   ├── 07-docs-schema.md            # Manifest schema for PPT, BRD PDF & HTML generators
+│   └── 08-local-db-recovery.md      # Guarded on-demand XAMPP/MariaDB Aria-log recovery runbook
 └── scripts/
     ├── requirements.txt             # Pinned, pip-audit-verified dependencies (0 CVEs)
     ├── scan_codebase.py             # 100% read-only scanner (PHP/TS/JS/Py/Go/SQL) + risk radar

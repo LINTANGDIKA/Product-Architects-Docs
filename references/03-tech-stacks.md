@@ -18,6 +18,9 @@ When the user picks Enterprise Standard, enforce:
 - Migration-driven database schema (never ad-hoc manual table edits)
 - RBAC authorization middleware + centralized exception handling + audit trail
 - Environment-based configuration (`.env` / `appsettings`) with startup validation
+- For local PHP/Laravel stacks using XAMPP MariaDB, document clean shutdown
+  hygiene in `README.md` and use [08-local-db-recovery.md](./08-local-db-recovery.md)
+  only on demand if MariaDB fails to start.
 
 ---
 

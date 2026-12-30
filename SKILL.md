@@ -106,6 +106,12 @@ sensible `.gitignore` excluding `.env`, `node_modules`, `vendor`, `storage`,
 build outputs) before writing application code so changes have clean version
 history.
 
+If a local XAMPP / MariaDB instance fails to start during PHP/Laravel
+development, load and strictly follow
+[08-local-db-recovery.md](./references/08-local-db-recovery.md) (read-only log
+diagnosis, explicit user approval, verified backup, MOVE-only Aria log
+quarantine; NEVER touch `ibdata1`/`ib_logfile*`).
+
 Before writing code, read and enforce ALL three engineering guards:
 1. [04-security-guard.md](./references/04-security-guard.md) — OWASP Top 10,
    server-side authorization/anti-IDOR, strict schema validation, parameterized
