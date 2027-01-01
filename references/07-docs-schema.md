@@ -223,6 +223,10 @@ Before invoking `build_user_ppt.py` and `build_dev_docs.py`, generate
     ]
   },
   "brdVisualGuide": {
+    "background": [
+      "Paragraf 1: masalah bisnis yang terjadi sebelum aplikasi ini ada (mis. proses manual, rawan kesalahan wewenang, sulit diaudit).",
+      "Paragraf 2: mengapa solusi aplikasi ini dibangun untuk menjawab kebutuhan organisasi."
+    ],
     "roleAccessMatrix": [
       {
         "role": "Karyawan (Employee)",
@@ -238,6 +242,53 @@ Before invoking `build_user_ppt.py` and `build_dev_docs.py`, generate
         ]
       }
     ],
+    "flowchart": {
+      "intro": "Alur proses bisnis inti beserta titik keputusan dan cabang pengecualian (tanpa detail teknis/ERD).",
+      "caption": "Diagram 1 — Flowchart Alur Proses Bisnis",
+      "nodes": [
+        { "type": "start", "label": "Mulai: Pengajuan Baru" },
+        {
+          "type": "process",
+          "label": "Isi Data & Unggah Bukti",
+          "actor": "Karyawan",
+          "branch": { "label": "Simpan / Batal", "target": "Draf / Dibatalkan", "tone": "neutral" }
+        },
+        {
+          "type": "process",
+          "label": "Persetujuan Atasan",
+          "actor": "Manager",
+          "nextLabel": "Setujui",
+          "branch": { "label": "Revisi / Tolak", "target": "Perlu Revisi / Ditolak", "tone": "danger" }
+        },
+        {
+          "type": "decision",
+          "label": "Total > Batas?",
+          "nextLabel": "Ya (> Batas)",
+          "branch": { "label": "Tidak", "target": "Lewati Direktur -> Siap Bayar", "tone": "accent" }
+        },
+        { "type": "end", "label": "Selesai: Dibayar" }
+      ],
+      "explanations": [
+        "Jalur utama: jelaskan urutan dari mulai sampai selesai.",
+        "Titik keputusan: jelaskan kondisi percabangan nominal/aturan bisnis.",
+        "Jalur pengecualian: jelaskan cabang Revisi, Tolak, atau Batal."
+      ]
+    },
+    "sequenceDiagram": {
+      "intro": "Urutan interaksi bisnis antar peran dan sistem (level aktor/proses bisnis, bukan class/SQL).",
+      "caption": "Diagram 2 — Sequence Diagram Interaksi Peran & Sistem",
+      "actors": ["Karyawan", "Portal Aplikasi", "Manager", "Finance", "Direktur"],
+      "messages": [
+        { "from": "Karyawan", "to": "Portal Aplikasi", "label": "Ajukan data & bukti", "style": "solid" },
+        { "from": "Portal Aplikasi", "to": "Manager", "label": "Notifikasi antrean baru", "style": "dashed" },
+        { "from": "Manager", "to": "Portal Aplikasi", "label": "Setujui / Revisi / Tolak", "style": "solid" },
+        { "from": "Portal Aplikasi", "to": "Direktur", "label": "Eskalasi persetujuan", "style": "dashed", "condition": "Jika Total > Batas Nominal" }
+      ],
+      "explanations": [
+        "Langkah 1-2: sistem memvalidasi aturan dasar dan mengunci rute persetujuan sebelum meneruskan ke approver.",
+        "Langkah 3-4: setiap keputusan tercatat di audit log dan eskalasi otomatis berjalan sesuai batas wewenang."
+      ]
+    },
     "endToEndWalkthrough": [
       {
         "stepNumber": 1,
@@ -258,21 +309,16 @@ Before invoking `build_user_ppt.py` and `build_dev_docs.py`, generate
           "Menu Persetujuan, Pembayaran, Delegasi, & seluruh menu Admin",
           "Tombol keputusan approver & data klaim milik karyawan lain"
         ]
-      },
-      {
-        "stepNumber": 2,
-        "stage": "Akses Mobile",
-        "actor": "Karyawan",
-        "title": "Pemantauan Status & Detail di Ponsel",
-        "screenshots": ["screenshots/klaim-saya-ponsel.png", "screenshots/detail-ponsel.png"],
-        "flowExplanation": [
-          "Pantau daftar klaim, filter status, dan ekspor CSV/Excel sesuai hak akses.",
-          "Buka detail klaim untuk melihat Approval Rail vertikal dan bukti struk."
-        ],
-        "visibleForRole": ["Navigasi ringkas, daftar klaim pribadi, detail item & Lihat struk"],
-        "hiddenForRole": ["Menu Persetujuan, Pembayaran, Delegasi, & Admin"]
       }
-    ]
+    ],
+    "closing": {
+      "summary": [
+        "Ringkasan penutup sebagai dasar kesepakatan bisnis dan acuan UAT."
+      ],
+      "boundaries": [
+        "Batasan cakupan rilis v1 dan catatan kesiapan produksi."
+      ]
+    }
   }
 }
 ```

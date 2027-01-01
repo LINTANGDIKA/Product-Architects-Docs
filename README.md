@@ -29,8 +29,10 @@ Built for real-world consulting, software house, and enterprise workflows where 
           • Structured JSON Logging + Error Reference ID (`ERR-XXXX`) + Log Redaction
 [Phase 6] Verification Gate (Build, Test, Read-Only Codebase Scan, Risk Audit)
 [Phase 7] Auto-Generate Triple Handover Docs (Unified Swiss Editorial Anti-AI-Slop Design):
-          1) docs/brd-final.pdf    — Swiss Editorial BRD PDF with Unified Role Visibility Matrix
-                                     (Shown vs Server-Blocked) & End-to-End Annotated Screenshots
+          1) docs/brd-final.pdf    — Swiss Editorial Enterprise BRD PDF (Full Cover, Auto-TOC,
+                                     Background, Scope, Role Visibility Matrix, Native Vector
+                                     Business Flowchart & Sequence Diagram, Annotated Screenshots,
+                                     Business Decisions, and Corporate Sign-Off)
           2) docs/user-guide.pptx  — Executive Anti-Slop PowerPoint Deck with Real Screenshots,
                                      Role Boundaries, Mobile Showcase, Governance & Release Scope
           3) docs/dev-docs.html    — Offline, XSS-safe, Anti-AI-Slop interactive Developer Docs

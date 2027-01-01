@@ -184,15 +184,24 @@ Read [07-docs-schema.md](./references/07-docs-schema.md).
 5. Generate the **Final BRD PDF** (`<project_root>/docs/brd-final.pdf`) whenever
    `docs/brd-clarified.md` exists (MANDATORY for Path B / from-scratch builds
    where no initial BRD file existed; recommended for Path A as the locked
-   sign-off record). If the application has a web UI:
+   sign-off record). Structure follows corporate BRD order (**Cover -> Auto
+   Table of Contents -> Background -> Objectives & Scope -> Roles & Login
+   Visibility -> Business Flowchart & Business Sequence Diagram [NO ERD in BRD;
+   ERD stays in blueprint/dev-docs] -> End-to-End Annotated Screen Guide ->
+   Business Decisions -> Closing & Sign-Off**):
    - Capture key desktop & mobile screenshots into `<project_root>/docs/screenshots/` (`.png`).
    - Populate `brdVisualGuide` inside `<project_root>/docs/.docs-manifest.json`
      (per [07-docs-schema.md](./references/07-docs-schema.md)) with:
-     (a) `roleAccessMatrix`: for EVERY role, unified visible features
+     (a) `background`: problem context & why the system is needed;
+     (b) `roleAccessMatrix`: for EVERY role, unified visible features
          (`visibleMenus` + `visibleData`) AND hidden/server-blocked items;
-     (b) `endToEndWalkthrough`: ordered start-to-finish flow steps (preferring
+     (c) `flowchart` & `sequenceDiagram`: business-level process flowchart &
+         role-to-system interaction sequence with numbered explanations
+         (rendered offline as crisp native PDF vectors);
+     (d) `endToEndWalkthrough`: ordered start-to-finish flow steps (preferring
          concise bullet lists) pairing each screenshot with visible & restricted
-         elements.
+         elements;
+     (e) `closing`: closing summary & release boundaries.
    - Run `build_brd_pdf.py` passing `--manifest`:
    ```bash
    uv run --with-requirements "<skill_dir>/scripts/requirements.txt" python "<skill_dir>/scripts/build_brd_pdf.py" --brd "<project_root>/docs/brd-clarified.md" --manifest "<project_root>/docs/.docs-manifest.json" --out "<project_root>/docs/brd-final.pdf"
